@@ -8,19 +8,7 @@ const isNativeCapacitor =
   Boolean(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform()) ||
   (window.location.hostname === 'localhost' && window.location.port === '');
 
-const rawSavedUrl = (localStorage.getItem('tcc_server_url') || '').trim().replace(/\/$/, '');
-// Migrate old emulator default automatically when running as a native app
-const savedServerUrl = (isNativeCapacitor && (!rawSavedUrl || rawSavedUrl === 'http://10.0.2.2:3000'))
-  ? DEFAULT_SERVER_URL
-  : (rawSavedUrl || (isNativeCapacitor ? DEFAULT_SERVER_URL : window.location.origin));
-
-let currentServerUrl = savedServerUrl.trim().replace(/\/$/, '');
-
-const serverBar = document.getElementById('server-bar');
-const serverUrlInput = document.getElementById('server-url');
-serverUrlInput.value = currentServerUrl;
-// Server URL bar stays collapsed by default since the live server is permanent;
-// users can still tap the 🌐 Server button to inspect or change it anytime.
+let currentServerUrl = (isNativeCapacitor ? DEFAULT_SERVER_URL : window.location.origin).replace(/\/$/, '');
 
 let socket = null;
 
@@ -74,9 +62,7 @@ function connectToGameServer(url) {
     socket.removeAllListeners();
     socket.disconnect();
   }
-  currentServerUrl = (url || window.location.origin).trim().replace(/\/$/, '');
-  localStorage.setItem('tcc_server_url', currentServerUrl);
-  serverUrlInput.value = currentServerUrl;
+  currentServerUrl = (url || DEFAULT_SERVER_URL).trim().replace(/\/$/, '');
 
   const connDot = document.getElementById('conn-dot');
   connDot.className = 'conn-status offline';
@@ -103,14 +89,6 @@ function connectToGameServer(url) {
   });
   bindSocketEvents();
 }
-
-document.getElementById('btn-toggle-server-bar').addEventListener('click', () => {
-  serverBar.classList.toggle('hidden');
-});
-document.getElementById('btn-save-server').addEventListener('click', () => {
-  connectToGameServer(serverUrlInput.value);
-  showToast('Reconnecting to server…');
-});
 
 // ============================================================
 // Lobby Mode Selector, Saved Callsign & Deep Links
@@ -353,8 +331,7 @@ const rtcConfig = {
 
 function requireConnection() {
   if (!socket || !socket.connected) {
-    showError('Not connected to Game Server. Check your Server URL above.');
-    serverBar.classList.remove('hidden');
+    showError('Connecting to Game Server… Please check your internet connection and try again.');
     return false;
   }
   return true;
