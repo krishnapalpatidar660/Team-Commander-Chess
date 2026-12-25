@@ -1,0 +1,13 @@
+node_modules/
+dist/
+build/
+.gradle/
+local.properties
+.env
+.DS_Store
+*.log
+npm-debug.log*
+mobile-app/android/app/build/
+mobile-app/android/.gradle/
+mobile-app/android/local.properties
+mobile-app/ios/App/Pods/
