@@ -1,11 +1,21 @@
-const isNativeCapacitor = window.location.protocol === 'capacitor:' ||
+// ============================================================
+// Server Connection & Capacitor Detection
+// ============================================================
+const isNativeCapacitor =
+  window.location.protocol === 'capacitor:' ||
+  Boolean(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform()) ||
   (window.location.hostname === 'localhost' && window.location.port === '');
 
-const savedServerUrl = localStorage.getItem('tcc_server_url') ||
+const savedServerUrl =
+  localStorage.getItem('tcc_server_url') ||
   (isNativeCapacitor ? 'http://10.0.2.2:3000' : window.location.origin);
 
+let currentServerUrl = savedServerUrl.trim().replace(/\/$/, '');
+
+const serverBar = document.getElementById('server-bar');
 const serverUrlInput = document.getElementById('server-url');
-serverUrlInput.value = savedServerUrl;
+serverUrlInput.value = currentServerUrl;
+if (isNativeCapacitor) serverBar.classList.remove('hidden');
 
 let socket = null;
 
@@ -17,30 +27,142 @@ function triggerHaptic(style = 'LIGHT') {
   } catch (e) {}
 }
 
+let toastTimer = null;
+function showToast(msg, duration = 2600) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), duration);
+}
+
+function escapeHtml(str) {
+  return String(str || '').replace(/[&<>"']/g, (m) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[m]));
+}
+
+async function copyTextSafe(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (e) {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch (e) {
+    return false;
+  }
+}
+
 function connectToGameServer(url) {
-  if (socket) socket.disconnect();
-  const cleanUrl = url.trim().replace(/\/$/, '');
-  localStorage.setItem('tcc_server_url', cleanUrl);
+  if (socket) {
+    socket.removeAllListeners();
+    socket.disconnect();
+  }
+  currentServerUrl = (url || window.location.origin).trim().replace(/\/$/, '');
+  localStorage.setItem('tcc_server_url', currentServerUrl);
+  serverUrlInput.value = currentServerUrl;
 
   const connDot = document.getElementById('conn-dot');
   connDot.className = 'conn-status offline';
   connDot.textContent = '● Connecting...';
 
-  socket = io(cleanUrl, { transports: ['websocket', 'polling'], reconnectionAttempts: 10 });
+  socket = io(currentServerUrl, { transports: ['websocket', 'polling'], reconnectionAttempts: 12 });
   socket.on('connect', () => {
     connDot.className = 'conn-status online';
-    connDot.textContent = '● Server Connected';
+    connDot.textContent = '● Connected';
     document.getElementById('lobby-error').classList.add('hidden');
   });
   socket.on('connect_error', () => {
     connDot.className = 'conn-status offline';
-    connDot.textContent = '● Server Unreachable';
+    connDot.textContent = '● Unreachable';
+    serverBar.classList.remove('hidden');
+  });
+  socket.on('disconnect', () => {
+    connDot.className = 'conn-status offline';
+    connDot.textContent = '● Disconnected';
   });
   bindSocketEvents();
 }
 
-document.getElementById('btn-save-server').addEventListener('click', () => connectToGameServer(serverUrlInput.value));
+document.getElementById('btn-toggle-server-bar').addEventListener('click', () => {
+  serverBar.classList.toggle('hidden');
+});
+document.getElementById('btn-save-server').addEventListener('click', () => {
+  connectToGameServer(serverUrlInput.value);
+  showToast('Reconnecting to server…');
+});
 
+// ============================================================
+// Lobby Mode Selector, Saved Callsign & Deep Links
+// ============================================================
+let selectedTeamSize = 'open';
+let selectedAiDiff = 'medium';
+
+const playerNameInput = document.getElementById('player-name');
+const createTeamInput = document.getElementById('create-team-name');
+const aiTeamInput = document.getElementById('ai-team-name');
+playerNameInput.value = localStorage.getItem('tcc_player_name') || '';
+const savedTeamName = localStorage.getItem('tcc_team_name') || '';
+createTeamInput.value = savedTeamName;
+aiTeamInput.value = savedTeamName;
+
+function saveIdentityInputs(name, team) {
+  if (name) localStorage.setItem('tcc_player_name', name);
+  if (team) localStorage.setItem('tcc_team_name', team);
+}
+
+function selectLobbyMode(mode) {
+  document.querySelectorAll('.mode-tab').forEach((btn) => {
+    const active = btn.dataset.mode === mode;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+  document.getElementById('mode-panel-team').classList.toggle('active', mode === 'team');
+  document.getElementById('mode-panel-ai').classList.toggle('active', mode === 'ai');
+}
+
+document.querySelectorAll('.mode-tab').forEach((btn) => {
+  btn.addEventListener('click', () => selectLobbyMode(btn.dataset.mode));
+});
+
+document.querySelectorAll('#team-size-pills .size-pill').forEach((pill) => {
+  pill.addEventListener('click', () => {
+    document.querySelectorAll('#team-size-pills .size-pill').forEach((p) => p.classList.remove('active'));
+    pill.classList.add('active');
+    selectedTeamSize = pill.dataset.size;
+  });
+});
+
+document.querySelectorAll('#ai-difficulty-grid .diff-card').forEach((card) => {
+  card.addEventListener('click', () => {
+    document.querySelectorAll('#ai-difficulty-grid .diff-card').forEach((c) => c.classList.remove('active'));
+    card.classList.add('active');
+    selectedAiDiff = card.dataset.diff;
+  });
+});
+
+// Pre-fill Table ID from shared invite link (?room=XXXXXX)
+const urlParams = new URLSearchParams(window.location.search);
+const invitedRoom = urlParams.get('room');
+if (invitedRoom) {
+  const cleanRoom = invitedRoom.trim().toUpperCase().slice(0, 6);
+  document.getElementById('join-room-id').value = cleanRoom;
+  selectLobbyMode('team');
+  showToast(`Invite loaded for Table ${cleanRoom}! Enter your callsign to join.`);
+}
+
+// Mobile tabs
 document.querySelectorAll('.tab-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
@@ -52,44 +174,45 @@ document.querySelectorAll('.tab-btn').forEach((btn) => {
   });
 });
 
-let myRoomId = null, mySide = null, myName = '', gameState = null, selectedSquare = null, legalTargets = [];
-let localChess = new Chess();
+// ============================================================
+// Audio Effects (Realistic Wooden Thud & Capture)
+// ============================================================
 let soundEnabled = true;
-let localStream = null, isMicJoined = false, isMicMuted = false;
-const peers = {};
-const rtcConfig = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
-
 let audioCtx = null;
+
 function playWoodSound(type = 'move') {
   if (!soundEnabled) return;
   try {
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === 'suspended') audioCtx.resume();
     const now = audioCtx.currentTime;
+
     const osc = audioCtx.createOscillator();
     const oscGain = audioCtx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(type === 'capture' ? 215 : 150, now);
-    osc.frequency.exponentialRampToValueAtTime(46, now + 0.085);
-    oscGain.gain.setValueAtTime(type === 'capture' ? 0.58 : 0.42, now);
-    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    osc.frequency.setValueAtTime(type === 'capture' ? 225 : type === 'select' ? 190 : 155, now);
+    osc.frequency.exponentialRampToValueAtTime(type === 'select' ? 88 : 44, now + (type === 'select' ? 0.045 : 0.09));
+    oscGain.gain.setValueAtTime(type === 'capture' ? 0.6 : type === 'select' ? 0.22 : 0.44, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
     osc.connect(oscGain);
     oscGain.connect(audioCtx.destination);
     osc.start(now);
-    osc.stop(now + 0.095);
-    const bufferSize = audioCtx.sampleRate * 0.045;
+    osc.stop(now + 0.1);
+
+    const dur = type === 'select' ? 0.022 : 0.048;
+    const bufferSize = Math.floor(audioCtx.sampleRate * dur);
     const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
     const data = noiseBuffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.24));
+    for (let i = 0; i < bufferSize; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.22));
     const noise = audioCtx.createBufferSource();
     noise.buffer = noiseBuffer;
     const filter = audioCtx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(type === 'capture' ? 1180 : 760, now);
-    filter.Q.setValueAtTime(2.6, now);
+    filter.frequency.setValueAtTime(type === 'capture' ? 1240 : 810, now);
+    filter.Q.setValueAtTime(2.8, now);
     const noiseGain = audioCtx.createGain();
-    noiseGain.gain.setValueAtTime(type === 'capture' ? 0.68 : 0.4, now);
-    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+    noiseGain.gain.setValueAtTime(type === 'capture' ? 0.72 : type === 'select' ? 0.2 : 0.42, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
     noise.connect(filter);
     filter.connect(noiseGain);
     noiseGain.connect(audioCtx.destination);
@@ -103,95 +226,312 @@ document.getElementById('btn-sound-toggle').addEventListener('click', (e) => {
   if (soundEnabled) playWoodSound('move');
 });
 
+// ============================================================
+// Ultra-Realistic 3D-Shaded Staunton Wooden Pieces
+// (Uses shared <defs> sprite in index.html — no duplicate IDs)
+// ============================================================
 function getStauntonPieceSVG(color, type) {
   const isWhite = color === 'w';
-  const bodyGrad = isWhite ? 'url(#realBoxwood)' : 'url(#realEbony)';
-  const collarGrad = isWhite ? 'url(#boxwoodCollar)' : 'url(#ebonyCollar)';
-  const strokeCol = isWhite ? '#4a2e12' : '#080402';
-  const rimHighlight = isWhite ? 'rgba(255, 252, 240, 0.85)' : 'rgba(165, 130, 102, 0.45)';
-  const innerShadow = isWhite ? 'rgba(120, 75, 28, 0.45)' : 'rgba(0, 0, 0, 0.75)';
-  const defs = `<defs><linearGradient id="realBoxwood" x1="15%" y1="10%" x2="88%" y2="90%"><stop offset="0%" stop-color="#fff9eb"/><stop offset="28%" stop-color="#ebd09e"/><stop offset="68%" stop-color="#c99b56"/><stop offset="100%" stop-color="#8f6127"/></linearGradient><linearGradient id="boxwoodCollar" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#f7e3bc"/><stop offset="50%" stop-color="#c4934b"/><stop offset="100%" stop-color="#7d521e"/></linearGradient><linearGradient id="realEbony" x1="15%" y1="10%" x2="88%" y2="90%"><stop offset="0%" stop-color="#694d3b"/><stop offset="26%" stop-color="#362419"/><stop offset="65%" stop-color="#1c110b"/><stop offset="100%" stop-color="#090503"/></linearGradient><linearGradient id="ebonyCollar" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#593f2f"/><stop offset="50%" stop-color="#261810"/><stop offset="100%" stop-color="#0a0503"/></linearGradient></defs>`;
-  const pedestalBase = `<ellipse cx="22.5" cy="40.3" rx="13.5" ry="2.1" fill="#164223" stroke="#0b2412" stroke-width="0.7"/><path d="M9.5 39.5 C9.5 37.2, 12 36.2, 22.5 36.2 C33 36.2, 35.5 37.2, 35.5 39.5 Z" fill="${collarGrad}" stroke="${strokeCol}" stroke-width="1.3"/><ellipse cx="22.5" cy="36.2" rx="11.2" ry="1.8" fill="${bodyGrad}" stroke="${strokeCol}" stroke-width="1.1"/>`;
+  const body = isWhite ? 'url(#realBoxwood)' : 'url(#realEbony)';
+  const collar = isWhite ? 'url(#boxwoodCollar)' : 'url(#ebonyCollar)';
+  const stroke = isWhite ? '#4d2f12' : '#090503';
+  const highlight = isWhite ? 'rgba(255, 252, 240, 0.88)' : 'rgba(182, 142, 110, 0.48)';
+  const shade = isWhite ? 'rgba(122, 74, 26, 0.45)' : 'rgba(0, 0, 0, 0.78)';
+
+  // Thicker green baize tournament felt base edge
+  const pedestal = `
+    <ellipse cx="22.5" cy="40.9" rx="14.2" ry="2.2" fill="#092412" />
+    <path d="M8.5 39.2 C8.5 41.3, 36.5 41.3, 36.5 39.2 L35.8 37.8 H9.2 Z" fill="url(#baizeFelt)" stroke="#082010" stroke-width="0.65" />
+    <path d="M9.1 38.6 C9.1 36.1, 12.2 35.1, 22.5 35.1 C32.8 35.1, 35.9 36.1, 35.9 38.6 Z" fill="${collar}" stroke="${stroke}" stroke-width="1.25" />
+    <ellipse cx="22.5" cy="35.1" rx="11.6" ry="1.9" fill="${body}" stroke="${stroke}" stroke-width="1.05" />
+    <path d="M12.5 35.2 A10.5 1.8 0 0 1 25 33.8" fill="none" stroke="${highlight}" stroke-width="0.9" stroke-linecap="round" opacity="0.65" />
+  `;
+
   const shapes = {
-    P: `${pedestalBase}<path d="M14.5 36 C15.2 29.5, 18.2 25.5, 19.3 21.5 H25.7 C26.8 25.5, 29.8 29.5, 30.5 36 Z" fill="${bodyGrad}" stroke="${strokeCol}" stroke-width="1.35"/><ellipse cx="22.5" cy="21.2" rx="6.4" ry="1.8" fill="${collarGrad}" stroke="${strokeCol}" stroke-width="1.2"/><circle cx="22.5" cy="14.5" r="5.6" fill="${bodyGrad}" stroke="${strokeCol}" stroke-width="1.35"/><path d="M19.5 12 A3.5 3.5 0 0 1 22.8 10.6" fill="none" stroke="${rimHighlight}" stroke-width="1.3" stroke-linecap="round"/>`,
-    R: `${pedestalBase}<path d="M13.5 36 L15.6 18.5 H29.4 L31.5 36 Z" fill="${bodyGrad}" stroke="${strokeCol}" stroke-width="1.35"/><ellipse cx="22.5" cy="18.6" rx="7.6" ry="1.7" fill="${collarGrad}" stroke="${strokeCol}" stroke-width="1.2"/><path d="M13.2 18.2 L12.2 10.8 H16.2 V13.8 H19.6 V10.8 H25.4 V13.8 H28.8 V10.8 H32.8 L31.8 18.2 Z" fill="${bodyGrad}" stroke="${strokeCol}" stroke-width="1.35" stroke-linejoin="round"/>`,
-    N: `${pedestalBase}<path d="M13.5 36 C13.5 29, 16.5 24.5, 18.8 21.5 C15.8 20.6, 12.6 21.4, 11.4 18.4 C10.4 15.6, 14.2 11.2, 17.5 9.2 L16.4 5.8 L21.6 7.8 C27.2 7.8, 32.6 13.2, 32.6 22.5 C32.6 28.5, 30.4 32.5, 31.5 36 Z" fill="${bodyGrad}" stroke="${strokeCol}" stroke-width="1.35" stroke-linejoin="round"/><circle cx="17.2" cy="13.5" r="1.15" fill="${strokeCol}"/><path d="M18.8 21.5 C21.2 21.2, 23 19.6, 23.5 17.8" fill="none" stroke="${innerShadow}" stroke-width="1.2" stroke-linecap="round"/><path d="M23.5 10.2 C27.5 12.4, 29.6 17.8, 29.4 25.5" fill="none" stroke="${rimHighlight}" stroke-width="1.3" stroke-linecap="round"/>`,
-    B: `${pedestalBase}<path d="M14 36 C15 30, 17.8 26.5, 18.8 23.2 H26.2 C27.2 26.5, 30 30, 31 36 Z" fill="${bodyGrad}" stroke="${strokeCol}" stroke-width="1.35"/><ellipse cx="22.5" cy="23" rx="6.8" ry="1.7" fill="${collarGrad}" stroke="${strokeCol}" stroke-width="1.2"/><path d="M16.6 22.8 C14.6 16.8, 17.6 10.6, 22.5 8.2 C27.4 10.6, 30.4 16.8, 28.4 22.8 Z" fill="${bodyGrad}" stroke="${strokeCol}" stroke-width="1.35"/><path d="M24.2 11.2 L26.8 15.8" stroke="${strokeCol}" stroke-width="1.5" stroke-linecap="round"/><circle cx="22.5" cy="6.2" r="2.1" fill="${collarGrad}" stroke="${strokeCol}" stroke-width="1.25"/>`,
-    Q: `${pedestalBase}<path d="M13 36 L9.8 15.2 L15.8 22.2 L22.5 11.8 L29.2 22.2 L35.2 15.2 L32 36 Z" fill="${bodyGrad}" stroke="${strokeCol}" stroke-width="1.35" stroke-linejoin="round"/><ellipse cx="22.5" cy="31.5" rx="9.2" ry="1.6" fill="${collarGrad}" stroke="${strokeCol}" stroke-width="1.1"/><circle cx="9.8" cy="13.6" r="1.7" fill="${collarGrad}" stroke="${strokeCol}" stroke-width="1.15"/><circle cx="22.5" cy="9.8" r="2.0" fill="${collarGrad}" stroke="${strokeCol}" stroke-width="1.15"/><circle cx="35.2" cy="13.6" r="1.7" fill="${collarGrad}" stroke="${strokeCol}" stroke-width="1.15"/>`,
-    K: `${pedestalBase}<path d="M13 36 L12 19.5 C12 15.5, 17 14.2, 22.5 14.2 C28 14.2, 33 15.5, 33 19.5 L32 36 Z" fill="${bodyGrad}" stroke="${strokeCol}" stroke-width="1.35"/><ellipse cx="22.5" cy="31.5" rx="9.2" ry="1.6" fill="${collarGrad}" stroke="${strokeCol}" stroke-width="1.1"/><ellipse cx="22.5" cy="19.2" rx="9.8" ry="1.6" fill="${collarGrad}" stroke="${strokeCol}" stroke-width="1.1"/><path d="M21.1 4.5 H23.9 V7.6 H27 V10.2 H23.9 V14.2 H21.1 V10.2 H18 V7.6 H21.1 Z" fill="${collarGrad}" stroke="${strokeCol}" stroke-width="1.25" stroke-linejoin="round"/>`
+    P: `${pedestal}
+      <path d="M14.2 35 C15.2 28.8, 18.2 24.8, 19.1 21 H25.9 C26.8 24.8, 29.8 28.8, 30.8 35 Z" fill="${body}" stroke="${stroke}" stroke-width="1.3" />
+      <path d="M17.2 34 C17.8 29, 19.4 25.5, 20.1 22" fill="none" stroke="${highlight}" stroke-width="1.2" stroke-linecap="round" opacity="0.55" />
+      <ellipse cx="22.5" cy="20.7" rx="6.6" ry="1.85" fill="${collar}" stroke="${stroke}" stroke-width="1.15" />
+      <circle cx="22.5" cy="14" r="5.7" fill="${body}" stroke="${stroke}" stroke-width="1.3" />
+      <path d="M19.2 11.7 A3.7 3.7 0 0 1 23 10.1" fill="none" stroke="${highlight}" stroke-width="1.4" stroke-linecap="round" />`,
+
+    R: `${pedestal}
+      <path d="M13.2 35 L15.4 18 H29.6 L31.8 35 Z" fill="${body}" stroke="${stroke}" stroke-width="1.3" />
+      <path d="M16.2 33.8 L17.6 19.2" fill="none" stroke="${highlight}" stroke-width="1.3" stroke-linecap="round" opacity="0.55" />
+      <path d="M28.6 33.8 L27.4 19.2" fill="none" stroke="${shade}" stroke-width="1.4" stroke-linecap="round" opacity="0.55" />
+      <ellipse cx="22.5" cy="18.1" rx="7.9" ry="1.8" fill="${collar}" stroke="${stroke}" stroke-width="1.15" />
+      <path d="M13 17.8 L12 10.2 H16.2 V13.2 H19.6 V10.2 H25.4 V13.2 H28.8 V10.2 H33 L32 17.8 Z" fill="${body}" stroke="${stroke}" stroke-width="1.3" stroke-linejoin="round" />
+      <line x1="13.8" y1="15.8" x2="31.2" y2="15.8" stroke="${shade}" stroke-width="0.9" opacity="0.65" />`,
+
+    N: `${pedestal}
+      <path d="M13.4 35 C13.5 28.2, 16.4 23.8, 18.8 20.8 C15.8 19.8, 12.4 20.6, 11.2 17.6 C10.2 14.8, 14 10.5, 17.4 8.5 L16.2 5.2 L21.5 7.2 C27.2 7.2, 32.8 12.6, 32.8 22 C32.8 27.8, 30.6 31.8, 31.6 35 Z" fill="${body}" stroke="${stroke}" stroke-width="1.3" stroke-linejoin="round" />
+      <circle cx="17.1" cy="12.9" r="1.2" fill="${stroke}" />
+      <path d="M12.6 17.2 C13.5 16.9, 14.5 16.8, 15.2 17.2" stroke="${stroke}" stroke-width="0.95" stroke-linecap="round" />
+      <path d="M18.8 20.8 C21.2 20.5, 23 18.9, 23.5 17.1" fill="none" stroke="${shade}" stroke-width="1.25" stroke-linecap="round" />
+      <path d="M23.5 9.6 C27.6 11.8, 29.8 17.2, 29.6 25" fill="none" stroke="${highlight}" stroke-width="1.35" stroke-linecap="round" />
+      <path d="M21 7.6 C23.5 9.2, 25 12, 25.4 14.8" fill="none" stroke="${shade}" stroke-width="0.9" opacity="0.55" />`,
+
+    B: `${pedestal}
+      <path d="M13.8 35 C15 29.2, 17.8 25.8, 18.8 22.5 H26.2 C27.2 25.8, 30 29.2, 31.2 35 Z" fill="${body}" stroke="${stroke}" stroke-width="1.3" />
+      <ellipse cx="22.5" cy="22.3" rx="7" ry="1.8" fill="${collar}" stroke="${stroke}" stroke-width="1.15" />
+      <path d="M16.4 22.1 C14.3 16, 17.4 10, 22.5 7.5 C27.6 10, 30.7 16, 28.6 22.1 Z" fill="${body}" stroke="${stroke}" stroke-width="1.3" />
+      <path d="M24.2 10.6 L26.9 15.3" stroke="${stroke}" stroke-width="1.6" stroke-linecap="round" />
+      <path d="M18.7 18.5 C17.6 14.8, 19.2 11.4, 21.6 9.5" fill="none" stroke="${highlight}" stroke-width="1.3" stroke-linecap="round" />
+      <circle cx="22.5" cy="5.7" r="2.15" fill="${collar}" stroke="${stroke}" stroke-width="1.2" />`,
+
+    Q: `${pedestal}
+      <path d="M12.8 35 L9.5 14.6 L15.7 21.6 L22.5 11.1 L29.3 21.6 L35.5 14.6 L32.2 35 Z" fill="${body}" stroke="${stroke}" stroke-width="1.3" stroke-linejoin="round" />
+      <ellipse cx="22.5" cy="30.6" rx="9.5" ry="1.75" fill="${collar}" stroke="${stroke}" stroke-width="1.1" />
+      <ellipse cx="22.5" cy="25.6" rx="8.1" ry="1.5" fill="${collar}" stroke="${stroke}" stroke-width="0.95" opacity="0.85" />
+      <path d="M16.8 34 L14.5 19" fill="none" stroke="${highlight}" stroke-width="1.1" stroke-linecap="round" opacity="0.55" />
+      <circle cx="9.5" cy="13" r="1.75" fill="${collar}" stroke="${stroke}" stroke-width="1.15" />
+      <circle cx="15.8" cy="10.2" r="1.5" fill="${collar}" stroke="${stroke}" stroke-width="1.1" />
+      <circle cx="22.5" cy="9.1" r="2.05" fill="${collar}" stroke="${stroke}" stroke-width="1.15" />
+      <circle cx="29.2" cy="10.2" r="1.5" fill="${collar}" stroke="${stroke}" stroke-width="1.1" />
+      <circle cx="35.5" cy="13" r="1.75" fill="${collar}" stroke="${stroke}" stroke-width="1.15" />`,
+
+    K: `${pedestal}
+      <path d="M12.8 35 L11.8 18.8 C11.8 14.8, 17 13.5, 22.5 13.5 C28 13.5, 33.2 14.8, 33.2 18.8 L32.2 35 Z" fill="${body}" stroke="${stroke}" stroke-width="1.3" />
+      <ellipse cx="22.5" cy="30.6" rx="9.5" ry="1.75" fill="${collar}" stroke="${stroke}" stroke-width="1.1" />
+      <ellipse cx="22.5" cy="18.6" rx="10.1" ry="1.7" fill="${collar}" stroke="${stroke}" stroke-width="1.1" />
+      <path d="M16.2 33.8 L15.5 20.4" fill="none" stroke="${highlight}" stroke-width="1.2" stroke-linecap="round" opacity="0.55" />
+      <path d="M21 4 H24 V7.2 H27.2 V10 H24 V13.6 H21 V10 H17.8 V7.2 H21 Z" fill="${collar}" stroke="${stroke}" stroke-width="1.2" stroke-linejoin="round" />`
   };
-  return `<svg class="staunton-piece" viewBox="0 0 45 44" xmlns="http://www.w3.org/2000/svg">${defs}${shapes[type]}</svg>`;
+
+  return `<svg class="staunton-piece" viewBox="0 0 45 44" xmlns="http://www.w3.org/2000/svg">${shapes[type]}</svg>`;
 }
 
+// ============================================================
+// Game State & Room Actions
+// ============================================================
 const lobbyScreen = document.getElementById('lobby-screen');
 const gameScreen = document.getElementById('game-screen');
 const lobbyError = document.getElementById('lobby-error');
 function showError(msg) { lobbyError.textContent = msg; lobbyError.classList.remove('hidden'); }
 
-document.getElementById('btn-create-room').addEventListener('click', () => {
-  if (!socket || !socket.connected) return showError('Not connected to Game Server. Check the Server URL above.');
-  const playerName = document.getElementById('player-name').value.trim();
-  const teamName = document.getElementById('create-team-name').value.trim() || 'Royal Knights';
-  const botDifficulty = document.getElementById('bot-difficulty').value;
+let myRoomId = null;
+let mySide = null;
+let myName = '';
+let gameState = null;
+let selectedSquare = null;
+let legalTargets = [];
+let localChess = new Chess();
+let speakingMembers = new Set();
+
+// Voice state
+let localStream = null;
+let isMicJoined = false;
+let isMicMuted = false;
+let micAudioCtx = null;
+let micAnalyser = null;
+let micMonitorTimer = null;
+let lastLocalSpeaking = false;
+let silenceSince = 0;
+const peers = {};
+const rtcConfig = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+
+function requireConnection() {
+  if (!socket || !socket.connected) {
+    showError('Not connected to Game Server. Check your Server URL above.');
+    serverBar.classList.remove('hidden');
+    return false;
+  }
+  return true;
+}
+
+// Create Team Mode Waiting Lobby
+document.getElementById('btn-create-team-room').addEventListener('click', () => {
+  if (!requireConnection()) return;
+  const playerName = playerNameInput.value.trim();
+  const teamName = createTeamInput.value.trim() || 'Royal Knights';
   if (!playerName) return showError('Please enter your Player Callsign first.');
-  socket.emit('create_room', { playerName, teamName, botDifficulty }, (res) => {
+  saveIdentityInputs(playerName, teamName);
+  socket.emit('create_room', { playerName, teamName, mode: 'team', teamSize: selectedTeamSize, botDifficulty: selectedAiDiff }, (res) => {
     if (res.error) return showError(res.error);
-    myName = playerName; myRoomId = res.roomId; mySide = res.side; enterArena(res.state);
+    myName = playerName; myRoomId = res.roomId; mySide = res.side;
+    enterArena(res.state);
+    showToast(`Team Lobby ${myRoomId} created! Share the ID with friends.`);
   });
 });
 
+// Start Solo Match vs Computer AI
+document.getElementById('btn-start-ai-room').addEventListener('click', () => {
+  if (!requireConnection()) return;
+  const playerName = playerNameInput.value.trim();
+  const teamName = aiTeamInput.value.trim() || `${playerName}'s Club`;
+  if (!playerName) return showError('Please enter your Player Callsign first.');
+  saveIdentityInputs(playerName, teamName);
+  socket.emit('create_room', { playerName, teamName, mode: 'ai', botDifficulty: selectedAiDiff }, (res) => {
+    if (res.error) return showError(res.error);
+    myName = playerName; myRoomId = res.roomId; mySide = res.side;
+    enterArena(res.state);
+    showToast(`Playing vs ${selectedAiDiff === 'hard' ? 'Difficult' : selectedAiDiff === 'easy' ? 'Easy' : 'Moderate'} AI!`);
+  });
+});
+
+// Join Existing Table by 6-Digit ID
 document.getElementById('btn-join-room').addEventListener('click', () => {
-  if (!socket || !socket.connected) return showError('Not connected to Game Server. Check the Server URL above.');
-  const playerName = document.getElementById('player-name').value.trim();
+  if (!requireConnection()) return;
+  const playerName = playerNameInput.value.trim();
   const roomId = document.getElementById('join-room-id').value.trim().toUpperCase();
   const teamName = document.getElementById('join-team-name').value.trim();
   const preferredSide = document.querySelector('input[name="side-choice"]:checked').value;
   if (!playerName) return showError('Please enter your Player Callsign first.');
-  if (!roomId || roomId.length < 4) return showError('Enter a valid 6-digit Game ID.');
+  if (!roomId || roomId.length < 4) return showError('Enter a valid 6-digit Table ID.');
+  saveIdentityInputs(playerName, teamName);
   socket.emit('join_room', { roomId, playerName, teamName, preferredSide }, (res) => {
     if (res.error) return showError(res.error);
-    myName = playerName; myRoomId = res.roomId; mySide = res.side; enterArena(res.state);
+    myName = playerName; myRoomId = res.roomId; mySide = res.side;
+    enterArena(res.state);
+    showToast(`Joined ${res.side === 'w' ? 'White' : 'Black'} Squad on table ${res.roomId}!`);
   });
 });
 
 function enterArena(state) {
   lobbyScreen.classList.remove('active');
   gameScreen.classList.add('active');
+  document.getElementById('chat-messages').innerHTML = '';
   document.getElementById('display-room-id').textContent = myRoomId;
+  document.getElementById('waiting-room-id').textContent = myRoomId;
+  document.getElementById('voice-warning').classList.add('hidden');
+  selectedSquare = null;
+  legalTargets = [];
   renderCoordinates();
   updateGameState(state);
 }
 
-function renderCoordinates() {
-  const files = mySide === 'b' ? ['H','G','F','E','D','C','B','A'] : ['A','B','C','D','E','F','G','H'];
-  const ranks = mySide === 'b' ? ['1','2','3','4','5','6','7','8'] : ['8','7','6','5','4','3','2','1'];
-  ['files-top', 'files-bottom'].forEach((id) => { document.getElementById(id).innerHTML = files.map((f) => `<span>${f}</span>`).join(''); });
-  ['ranks-left', 'ranks-right'].forEach((id) => { document.getElementById(id).innerHTML = ranks.map((r) => `<span>${r}</span>`).join(''); });
+function leaveArenaToLobby() {
+  leaveVoice();
+  if (socket && socket.connected && myRoomId) {
+    socket.emit('leave_room');
+  }
+  myRoomId = null;
+  mySide = null;
+  gameState = null;
+  selectedSquare = null;
+  legalTargets = [];
+  speakingMembers.clear();
+  document.getElementById('gameover-modal').classList.add('hidden');
+  gameScreen.classList.remove('active');
+  lobbyScreen.classList.add('active');
 }
 
-document.getElementById('copy-room-btn').addEventListener('click', () => { if (myRoomId) { navigator.clipboard.writeText(myRoomId); alert(`Table ID ${myRoomId} copied!`); } });
-document.getElementById('live-bot-difficulty').addEventListener('change', (e) => socket.emit('set_bot_difficulty', { difficulty: e.target.value }));
+document.getElementById('btn-leave-room').addEventListener('click', leaveArenaToLobby);
 
+function renderCoordinates() {
+  const files = mySide === 'b' ? ['H', 'G', 'F', 'E', 'D', 'C', 'B', 'A'] : ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+  const ranks = mySide === 'b' ? ['1', '2', '3', '4', '5', '6', '7', '8'] : ['8', '7', '6', '5', '4', '3', '2', '1'];
+  ['files-top', 'files-bottom'].forEach((id) => {
+    document.getElementById(id).innerHTML = files.map((f) => `<span>${f}</span>`).join('');
+  });
+  ['ranks-left', 'ranks-right'].forEach((id) => {
+    document.getElementById(id).innerHTML = ranks.map((r) => `<span>${r}</span>`).join('');
+  });
+}
+
+// Copy ID & Share Invite Link
+async function copyRoomId() {
+  if (!myRoomId) return;
+  const ok = await copyTextSafe(myRoomId);
+  showToast(ok ? `Table ID ${myRoomId} copied!` : `Table ID: ${myRoomId}`);
+}
+
+async function shareInviteLink() {
+  if (!myRoomId) return;
+  const baseUrl = isNativeCapacitor ? currentServerUrl : window.location.origin;
+  const inviteUrl = `${baseUrl}/?room=${encodeURIComponent(myRoomId)}`;
+  if (navigator.share) {
+    try {
+      await navigator.share({
+        title: 'Team Commander Chess',
+        text: `Join my Team Commander Chess table (ID: ${myRoomId})!`,
+        url: inviteUrl
+      });
+      return;
+    } catch (e) {}
+  }
+  const ok = await copyTextSafe(inviteUrl);
+  showToast(ok ? 'Invite link copied! Send it to your friends.' : `Invite: ${inviteUrl}`);
+}
+
+document.getElementById('copy-room-btn').addEventListener('click', copyRoomId);
+document.getElementById('btn-wait-copy').addEventListener('click', copyRoomId);
+document.getElementById('btn-share-invite').addEventListener('click', shareInviteLink);
+document.getElementById('btn-wait-share').addEventListener('click', shareInviteLink);
+
+document.getElementById('btn-wait-switch').addEventListener('click', () => {
+  if (!mySide) return;
+  const targetSide = mySide === 'w' ? 'b' : 'w';
+  socket.emit('switch_side', { targetSide }, (res) => {
+    if (res && res.error) return showToast(res.error);
+    mySide = targetSide;
+    closeAllPeerConnections();
+    renderCoordinates();
+    showToast(`Switched to ${mySide === 'w' ? 'White' : 'Black'} Squad!`);
+  });
+});
+
+document.getElementById('btn-start-vs-ai-now').addEventListener('click', () => {
+  const difficulty = document.getElementById('waiting-ai-diff').value;
+  socket.emit('start_vs_ai', { difficulty }, (res) => {
+    if (res && res.error) return showToast(res.error);
+    showToast(`Starting match vs ${difficulty === 'hard' ? 'Difficult' : difficulty === 'easy' ? 'Easy' : 'Moderate'} AI!`);
+  });
+});
+
+document.getElementById('live-bot-difficulty').addEventListener('change', (e) => {
+  socket.emit('set_bot_difficulty', { difficulty: e.target.value });
+  showToast(`AI strength updated.`);
+});
+
+// ============================================================
+// Socket Event Bindings
+// ============================================================
 function bindSocketEvents() {
   socket.on('room_updated', (state) => updateGameState(state));
-  socket.on('team_suggestions_updated', ({ suggestions }) => { if (gameState) { gameState.suggestions = suggestions; renderSuggestions(); renderGhostArrows(); } });
+
+  socket.on('team_suggestions_updated', ({ suggestions }) => {
+    if (!gameState) return;
+    gameState.suggestions = suggestions;
+    renderSuggestions();
+    renderGhostArrows();
+  });
+
+  socket.on('captain_changed', ({ newCaptainName }) => {
+    showToast(`👑 ${newCaptainName} is now Team Captain!`);
+  });
+
   socket.on('move_executed', ({ move, state, ratingSummary }) => {
-    selectedSquare = null; legalTargets = [];
+    selectedSquare = null;
+    legalTargets = [];
     playWoodSound(move && move.captured ? 'capture' : 'move');
     triggerHaptic(move && move.captured ? 'HEAVY' : 'MEDIUM');
-    updateGameState(state);
+    animateAndUpdate(move, state);
     if (state.isGameOver) showGameOverModal(state, ratingSummary);
   });
+
   socket.on('team_chat_message', (msg) => {
     const box = document.getElementById('chat-messages');
     const div = document.createElement('div');
     div.className = 'chat-msg';
-    div.innerHTML = `${msg.isCaptain ? '<span class="cap-tag">[CAPTAIN]</span> ' : ''}<strong>${escapeHtml(msg.sender)}:</strong> ${escapeHtml(msg.text)}`;
+    div.innerHTML = `${msg.isCaptain ? '<span class="cap-tag">[CAP]</span> ' : ''}<strong>${escapeHtml(msg.sender)}:</strong> ${escapeHtml(msg.text)}<span class="chat-time">${escapeHtml(msg.time || '')}</span>`;
     box.appendChild(div);
     box.scrollTop = box.scrollHeight;
   });
-  socket.on('voice_peer_joined', async ({ peerId }) => { if (isMicJoined) await createPeerConnection(peerId, true); });
+
+  socket.on('voice_peer_joined', async ({ peerId }) => {
+    if (isMicJoined) await createPeerConnection(peerId, true);
+  });
+
+  socket.on('voice_speaking_update', ({ memberId, speaking }) => {
+    if (speaking) speakingMembers.add(memberId);
+    else speakingMembers.delete(memberId);
+    const row = document.querySelector(`.member-item[data-member-id="${memberId}"]`);
+    if (row) row.classList.toggle('speaking', speaking);
+  });
+
   socket.on('webrtc_signal', async ({ senderId, signal }) => {
+    if (!isMicJoined) return;
     const pc = await createPeerConnection(senderId, false);
     if (signal.sdp) {
       await pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
@@ -204,42 +544,234 @@ function bindSocketEvents() {
       try { await pc.addIceCandidate(new RTCIceCandidate(signal.candidate)); } catch (e) {}
     }
   });
+
   socket.on('voice_peer_left', ({ peerId }) => {
+    speakingMembers.delete(peerId);
     if (peers[peerId]) { peers[peerId].close(); delete peers[peerId]; }
     const audioEl = document.getElementById(`audio-${peerId}`);
     if (audioEl) audioEl.remove();
     updatePeerCount();
+    const row = document.querySelector(`.member-item[data-member-id="${peerId}"]`);
+    if (row) row.classList.remove('speaking');
   });
 }
 
-function escapeHtml(str) { return str.replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m])); }
-function isMyCaptain() { return gameState && mySide && gameState.teams[mySide].captainId === socket.id; }
+function isMyCaptain() {
+  return Boolean(gameState && mySide && socket && gameState.teams[mySide].captainId === socket.id);
+}
+
+// ============================================================
+// Smooth Sliding Piece Animation + Rendering
+// ============================================================
+function squareToGridIndex(sqName) {
+  const file = sqName.charCodeAt(0) - 97;
+  const rank = 8 - parseInt(sqName[1], 10);
+  return {
+    col: mySide === 'b' ? 7 - file : file,
+    row: mySide === 'b' ? 7 - rank : rank
+  };
+}
+
+function animateAndUpdate(move, nextState) {
+  if (!move || !move.from || !move.to) {
+    updateGameState(nextState);
+    return;
+  }
+
+  const inset = document.getElementById('board-felt-inset');
+  const animLayer = document.getElementById('piece-anim-layer');
+  const size = inset.clientWidth;
+  if (!size) {
+    updateGameState(nextState);
+    return;
+  }
+
+  const sqSize = size / 8;
+  const movesToAnimate = [{ from: move.from, to: move.to, color: move.color, piece: move.piece.toUpperCase() }];
+
+  // Animate castling rook too!
+  if (move.flags && (move.flags.includes('k') || move.flags.includes('q'))) {
+    const rankNum = move.color === 'w' ? '1' : '8';
+    if (move.flags.includes('k')) movesToAnimate.push({ from: `h${rankNum}`, to: `f${rankNum}`, color: move.color, piece: 'R' });
+    if (move.flags.includes('q')) movesToAnimate.push({ from: `a${rankNum}`, to: `d${rankNum}`, color: move.color, piece: 'R' });
+  }
+
+  updateGameState(nextState);
+
+  // Temporarily hide destination pieces during slide
+  movesToAnimate.forEach((m) => {
+    const destEl = document.querySelector(`.square[data-square="${m.to}"] .staunton-piece`);
+    if (destEl) destEl.style.visibility = 'hidden';
+
+    const fromPos = squareToGridIndex(m.from);
+    const toPos = squareToGridIndex(m.to);
+    const ghost = document.createElement('div');
+    ghost.className = 'anim-piece';
+    ghost.style.width = `${sqSize}px`;
+    ghost.style.height = `${sqSize}px`;
+    ghost.style.left = `${fromPos.col * sqSize}px`;
+    ghost.style.top = `${fromPos.row * sqSize}px`;
+    ghost.innerHTML = getStauntonPieceSVG(m.color, m.piece);
+    animLayer.appendChild(ghost);
+
+    const dx = (toPos.col - fromPos.col) * sqSize;
+    const dy = (toPos.row - fromPos.row) * sqSize;
+    requestAnimationFrame(() => {
+      ghost.style.transform = `translate(${dx}px, ${dy}px)`;
+    });
+
+    setTimeout(() => {
+      ghost.remove();
+      const updatedDest = document.querySelector(`.square[data-square="${m.to}"] .staunton-piece`);
+      if (updatedDest) updatedDest.style.visibility = 'visible';
+    }, 280);
+  });
+}
 
 function updateGameState(state) {
   gameState = state;
   localChess.load(state.fen);
+
+  // Waiting lobby banner
+  const waitingBanner = document.getElementById('waiting-banner');
+  const isWaiting = state.status === 'waiting';
+  waitingBanner.classList.toggle('hidden', !isWaiting);
+  if (isWaiting) {
+    document.getElementById('waiting-room-id').textContent = state.roomId;
+    document.getElementById('waiting-format-pill').textContent =
+      state.teamSize === 'open' ? 'Open Squad' : `${state.teamSize} Format`;
+    document.getElementById('waiting-ai-diff').value = state.botDifficulty;
+    document.getElementById('btn-start-vs-ai-now').classList.toggle('hidden', !isMyCaptain());
+  }
+
+  // Turn banner
   const turnBanner = document.getElementById('turn-banner');
   const activeTeam = state.teams[state.turn];
-  if (state.isGameOver) { turnBanner.textContent = `OVER: ${state.endReason.toUpperCase()}`; turnBanner.style.background = '#7f1d1d'; }
-  else if (activeTeam.isBot) { turnBanner.textContent = `🤖 AI THINKING...`; turnBanner.style.background = '#3b2414'; }
-  else { const isOurTurn = state.turn === mySide; turnBanner.textContent = isOurTurn ? `YOUR TURN` : `OPPONENT TURN`; turnBanner.style.background = isOurTurn ? '#1e4620' : '#2b1b11'; }
+  if (state.isGameOver) {
+    turnBanner.textContent = `OVER: ${(state.endReason || 'END').toUpperCase()}`;
+    turnBanner.style.background = '#7f1d1d';
+  } else if (isWaiting) {
+    turnBanner.textContent = 'WAITING FOR SQUAD…';
+    turnBanner.style.background = '#5c3c10';
+  } else if (activeTeam.isBot) {
+    turnBanner.textContent = '🤖 AI THINKING…';
+    turnBanner.style.background = '#3b2414';
+  } else {
+    const isOurTurn = state.turn === mySide;
+    turnBanner.textContent = isOurTurn ? (state.inCheck ? '⚠️ YOUR TURN (CHECK!)' : 'YOUR TURN') : 'OPPONENT TURN';
+    turnBanner.style.background = state.inCheck && isOurTurn ? '#8b1f1f' : (isOurTurn ? '#1a5126' : '#2b1b11');
+  }
 
+  // Bot difficulty bar
   const botBar = document.getElementById('bot-control-bar');
-  if (state.teams.b.isBot) { botBar.classList.remove('hidden'); document.getElementById('live-bot-difficulty').value = state.botDifficulty; }
-  else botBar.classList.add('hidden');
+  if (state.teams.b.isBot) {
+    botBar.classList.remove('hidden');
+    document.getElementById('live-bot-difficulty').value = state.botDifficulty;
+  } else {
+    botBar.classList.add('hidden');
+  }
 
+  // Role banner
   const roleBanner = document.getElementById('role-banner');
   const captain = isMyCaptain();
   const sideLabel = mySide === 'w' ? 'WHITE' : 'BLACK';
-  if (captain) { roleBanner.innerHTML = `<strong>${sideLabel} CAPTAIN 👑</strong> — Play the official move or accept a suggestion.`; document.getElementById('move-instruction').textContent = 'Tap piece & square to play OFFICIAL move.'; }
-  else { roleBanner.innerHTML = `<strong>${sideLabel} ADVISOR 🎯</strong> — Suggest moves & discuss via voice.`; document.getElementById('move-instruction').textContent = 'Tap piece & square to place ghost arrow for Captain.'; }
+  if (isWaiting) {
+    roleBanner.innerHTML = `<strong>${sideLabel} ${captain ? 'CAPTAIN 👑' : 'ADVISOR 🎯'}</strong> — Share ID <strong>${escapeHtml(state.roomId)}</strong> with friends or start vs AI.`;
+    document.getElementById('move-instruction').textContent = 'Waiting for opponent squad…';
+  } else if (captain) {
+    roleBanner.innerHTML = `<strong>${sideLabel} CAPTAIN 👑</strong> — Play the official move or accept a teammate's suggestion.`;
+    document.getElementById('move-instruction').textContent = 'Tap a piece & square to play OFFICIAL move.';
+  } else {
+    roleBanner.innerHTML = `<strong>${sideLabel} ADVISOR 🎯</strong> — Suggest moves via brass arrows & discuss in voice.`;
+    document.getElementById('move-instruction').textContent = 'Tap a piece & square to suggest for Captain.';
+  }
 
+  // Rematch button
   const rematchBtn = document.getElementById('btn-rematch');
-  if (state.isGameOver && captain) rematchBtn.classList.remove('hidden');
-  else rematchBtn.classList.add('hidden');
+  const modalRematch = document.getElementById('btn-modal-rematch');
+  const canRematch = state.isGameOver && captain;
+  rematchBtn.classList.toggle('hidden', !canRematch);
+  modalRematch.classList.toggle('hidden', !canRematch);
 
-  renderTeams(); renderCapturedPieces(); renderBoard(); renderSuggestions(); renderGhostArrows();
+  renderTeams();
+  renderCapturedPieces();
+  renderBoard();
+  renderPgnStrip();
+  renderSuggestions();
+  renderGhostArrows();
 }
+
+function formatRankBadge(tier, rating, isBot = false) {
+  if (isBot) return `<span class="rank-pill">🤖 AI • ${rating}</span>`;
+  if (!tier || rating == null) return `<span class="rank-pill">OPEN</span>`;
+  return `<span class="rank-pill tier-${tier.slug}">${tier.icon} ${tier.name} • ${rating}</span>`;
+}
+
+function renderTeams() {
+  ['w', 'b'].forEach((side) => {
+    const team = gameState.teams[side];
+    document.getElementById(`name-team-${side}`).textContent = team.name;
+    const rankEl = document.getElementById(`rank-team-${side}`);
+    if (team.isWaiting) {
+      rankEl.outerHTML = `<div class="rank-pill" id="rank-team-${side}">WAITING</div>`;
+    } else if (team.isBot) {
+      rankEl.outerHTML = `<div class="rank-pill" id="rank-team-${side}">🤖 AI • ${team.rating}</div>`;
+    } else {
+      const tier = team.tier || { name: 'Silver', icon: '🥈', slug: 'silver' };
+      rankEl.outerHTML = `<div class="rank-pill tier-${tier.slug}" id="rank-team-${side}">${tier.icon} ${tier.name} • ${team.rating}</div>`;
+    }
+
+    const ul = document.getElementById(`members-${side}`);
+    ul.innerHTML = '';
+
+    if (team.isWaiting || team.members.length === 0) {
+      const li = document.createElement('li');
+      li.className = 'waiting-slot';
+      li.textContent = 'Waiting for players to join this squad…';
+      ul.appendChild(li);
+      return;
+    }
+
+    team.members.forEach((m) => {
+      const li = document.createElement('li');
+      const isSpeaking = speakingMembers.has(m.id) || m.speaking;
+      li.className = `member-item${isSpeaking ? ' speaking' : ''}`;
+      li.dataset.memberId = m.id;
+
+      const capTag = m.isBot ? '<span class="captain-badge">AI</span>' : (m.isCaptain ? '<span class="captain-badge">CAP</span>' : '');
+      const isMe = socket && m.id === socket.id;
+      const icon = m.isBot ? '🤖' : (!m.inVoice ? '🎧' : (m.muted ? '🔇' : '🎙️'));
+      const tier = m.tier || { name: 'Silver', icon: '🥈', slug: 'silver' };
+
+      const canCrown = !m.isBot && side === mySide && isMyCaptain() && !m.isCaptain;
+      const passCrownBtn = canCrown
+        ? `<button class="btn brass-btn xs" onclick="transferCaptain('${m.id}')">👑 Pass Crown</button>`
+        : '';
+
+      li.innerHTML = `
+        <div class="member-row-top">
+          <div class="member-name-wrap">
+            <span class="voice-icon">${icon}</span>
+            <span class="member-name-text">${escapeHtml(m.name)}${isMe ? ' (You)' : ''}</span>
+            ${capTag}
+          </div>
+          ${passCrownBtn}
+        </div>
+        <div class="member-row-bottom">
+          <span class="tier-chip tier-${tier.slug}">${tier.icon} ${tier.name} • ${m.rating}</span>
+          <span style="font-size:10.5px;color:#a88e74;">${m.wins || 0}W-${m.losses || 0}L</span>
+        </div>
+      `;
+      ul.appendChild(li);
+    });
+  });
+}
+
+window.transferCaptain = (targetMemberId) => {
+  socket.emit('transfer_captain', { targetMemberId }, (res) => {
+    if (res && res.error) showToast(res.error);
+  });
+};
 
 function renderCapturedPieces() {
   const startCounts = { P: 8, R: 2, N: 2, B: 2, Q: 1 };
@@ -248,45 +780,33 @@ function renderCapturedPieces() {
   const symbolsW = { P: '♙', R: '♖', N: '♘', B: '♗', Q: '♕' };
   const symbolsB = { P: '♟', R: '♜', N: '♞', B: '♝', Q: '♛' };
   let byW = '', byB = '';
-  ['Q', 'R', 'B', 'N', 'P'].forEach((t) => { byW += symbolsB[t].repeat(Math.max(0, startCounts[t] - current.b[t])); byB += symbolsW[t].repeat(Math.max(0, startCounts[t] - current.w[t])); });
-  document.getElementById('captured-by-w').innerHTML = byW ? `<span style="color:#d9a75a;font-size:11px;margin-right:5px;">Captured:</span><span style="color:#a8896c;">${byW}</span>` : `<span style="color:#6e523d;font-size:11px;">No captures yet</span>`;
-  document.getElementById('captured-by-b').innerHTML = byB ? `<span style="color:#d9a75a;font-size:11px;margin-right:5px;">Captured:</span><span style="color:#edd3a4;">${byB}</span>` : `<span style="color:#6e523d;font-size:11px;">No captures yet</span>`;
-}
-
-function renderTeams() {
-  ['w', 'b'].forEach((side) => {
-    const team = gameState.teams[side];
-    document.getElementById(`name-team-${side}`).textContent = team.name;
-    document.getElementById(`rank-team-${side}`).textContent = team.isBot ? `AI ${team.rating}` : `ELO ${team.rating}`;
-    const ul = document.getElementById(`members-${side}`);
-    ul.innerHTML = '';
-    team.members.forEach((m) => {
-      const li = document.createElement('li');
-      li.className = 'member-item';
-      const capTag = m.isBot ? '<span class="captain-badge">AI</span>' : (m.isCaptain ? '<span class="captain-badge">CAP</span>' : '');
-      const icon = m.isBot ? '🤖' : (m.muted ? '🔇' : '🎙️');
-      const promoteBtn = (!m.isBot && side === mySide && isMyCaptain() && !m.isCaptain) ? `<button class="btn leather-btn small" style="padding:2px 6px;font-size:10px;margin-left:5px;" onclick="transferCaptain('${m.id}')">Crown</button>` : '';
-      li.innerHTML = `<div><span>${icon} ${escapeHtml(m.name)}</span>${capTag}</div><div><span style="color:#c2ab94;font-size:12px;">${m.rating}</span>${promoteBtn}</div>`;
-      ul.appendChild(li);
-    });
+  ['Q', 'R', 'B', 'N', 'P'].forEach((t) => {
+    byW += symbolsB[t].repeat(Math.max(0, startCounts[t] - current.b[t]));
+    byB += symbolsW[t].repeat(Math.max(0, startCounts[t] - current.w[t]));
   });
+  document.getElementById('captured-by-w').innerHTML = byW
+    ? `<span style="color:#d9a75a;font-size:10.5px;margin-right:4px;">Captured:</span><span style="color:#c4a88e;">${byW}</span>`
+    : `<span style="color:#755840;font-size:10.5px;">No captures yet</span>`;
+  document.getElementById('captured-by-b').innerHTML = byB
+    ? `<span style="color:#d9a75a;font-size:10.5px;margin-right:4px;">Captured:</span><span style="color:#edd4a6;">${byB}</span>`
+    : `<span style="color:#755840;font-size:10.5px;">No captures yet</span>`;
 }
-
-window.transferCaptain = (targetMemberId) => socket.emit('transfer_captain', { targetMemberId });
 
 function renderBoard() {
   const boardEl = document.getElementById('chessboard');
   boardEl.innerHTML = '';
   const board = localChess.board();
-  const lastMove = gameState.history.length > 0 ? gameState.history[gameState.history.length - 1] : null;
+  const lastMove = gameState.lastMove || (gameState.history.length > 0 ? gameState.history[gameState.history.length - 1] : null);
   const kingInCheck = localChess.in_check();
   const turnColor = localChess.turn();
   const ranks = mySide === 'b' ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
   const files = mySide === 'b' ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
+
   ranks.forEach((r) => files.forEach((c) => {
     const sqName = String.fromCharCode(97 + c) + (8 - r);
     const sqDiv = document.createElement('div');
     sqDiv.className = `square ${(r + c) % 2 === 0 ? 'light' : 'dark'}`;
+    sqDiv.dataset.square = sqName;
     const piece = board[r][c];
     if (piece) sqDiv.classList.add('has-piece');
     if (selectedSquare === sqName) sqDiv.classList.add('selected');
@@ -299,117 +819,560 @@ function renderBoard() {
   }));
 }
 
+function renderPgnStrip() {
+  const container = document.getElementById('pgn-moves');
+  const history = gameState.history || [];
+  if (history.length === 0) {
+    container.innerHTML = `<span class="pgn-empty">Opening position — moves will record here…</span>`;
+    return;
+  }
+  let html = '';
+  for (let i = 0; i < history.length; i += 2) {
+    const moveNum = Math.floor(i / 2) + 1;
+    const wMove = history[i];
+    const bMove = history[i + 1];
+    const wLatest = i === history.length - 1 ? ' latest' : '';
+    const bLatest = i + 1 === history.length - 1 ? ' latest' : '';
+    html += `<span class="pgn-pair"><span class="pgn-num">${moveNum}.</span><span class="pgn-san${wLatest}">${escapeHtml(wMove.san)}</span>${bMove ? `<span class="pgn-san${bLatest}">${escapeHtml(bMove.san)}</span>` : ''}</span>`;
+  }
+  container.innerHTML = html;
+  container.scrollLeft = container.scrollWidth;
+}
+
 function onSquareClick(sqName) {
-  if (!gameState || gameState.isGameOver || gameState.turn !== mySide) return;
+  if (!gameState || gameState.isGameOver) return;
+  if (gameState.status === 'waiting') {
+    showToast('Waiting for opponent squad! Share Table ID or click Start vs AI.');
+    return;
+  }
+  if (gameState.turn !== mySide) return;
+
   const piece = localChess.get(sqName);
   if (selectedSquare && legalTargets.includes(sqName)) {
-    if (isMyCaptain()) socket.emit('captain_play_move', { from: selectedSquare, to: sqName, promotion: 'q' });
-    else { socket.emit('suggest_move', { from: selectedSquare, to: sqName, promotion: 'q' }); playWoodSound('move'); triggerHaptic('LIGHT'); }
-    selectedSquare = null; legalTargets = []; renderBoard(); return;
+    if (isMyCaptain()) {
+      socket.emit('captain_play_move', { from: selectedSquare, to: sqName, promotion: 'q' }, (res) => {
+        if (res && res.error) showToast(res.error);
+      });
+    } else {
+      socket.emit('suggest_move', { from: selectedSquare, to: sqName, promotion: 'q' });
+      playWoodSound('select');
+      triggerHaptic('LIGHT');
+      showToast('Move suggestion sent to Captain!');
+    }
+    selectedSquare = null;
+    legalTargets = [];
+    renderBoard();
+    return;
   }
-  if (piece && piece.color === mySide) { selectedSquare = sqName; legalTargets = localChess.moves({ square: sqName, verbose: true }).map((m) => m.to); playWoodSound('move'); triggerHaptic('LIGHT'); }
-  else { selectedSquare = null; legalTargets = []; }
+  if (piece && piece.color === mySide) {
+    selectedSquare = sqName;
+    legalTargets = localChess.moves({ square: sqName, verbose: true }).map((m) => m.to);
+    playWoodSound('select');
+    triggerHaptic('LIGHT');
+  } else {
+    selectedSquare = null;
+    legalTargets = [];
+  }
   renderBoard();
+}
+
+// ============================================================
+// Grouped Move Suggestions with Vote Counts & Brass Arrows
+// ============================================================
+function groupSuggestions(suggestions) {
+  const map = new Map();
+  (suggestions || []).forEach((s) => {
+    const key = `${s.from}-${s.to}-${s.promotion || 'q'}`;
+    if (!map.has(key)) {
+      map.set(key, {
+        from: s.from,
+        to: s.to,
+        san: s.san,
+        promotion: s.promotion || 'q',
+        voters: [],
+        voterIds: []
+      });
+    }
+    const entry = map.get(key);
+    entry.voters.push(s.playerName);
+    entry.voterIds.push(s.playerId);
+  });
+  return Array.from(map.values()).sort((a, b) => b.voters.length - a.voters.length);
 }
 
 function renderSuggestions() {
   const listEl = document.getElementById('suggestions-list');
-  const suggestions = gameState.turn === mySide ? (gameState.suggestions || []) : [];
-  document.getElementById('suggestion-count').textContent = suggestions.length;
-  document.getElementById('tab-sug-badge').textContent = suggestions.length;
+  const raw = gameState.turn === mySide ? (gameState.suggestions || []) : [];
+  const grouped = groupSuggestions(raw);
+  const myId = socket ? socket.id : null;
+  const iVoted = raw.some((s) => s.playerId === myId);
+
+  document.getElementById('suggestion-count').textContent = raw.length;
+  document.getElementById('tab-sug-badge').textContent = raw.length;
+  document.getElementById('btn-clear-suggestion').classList.toggle('hidden', !iVoted);
+
   listEl.innerHTML = '';
-  if (suggestions.length === 0) { listEl.innerHTML = '<div class="empty-state">No move suggestions yet.</div>'; return; }
+  if (grouped.length === 0) {
+    listEl.innerHTML = '<div class="empty-state">No move suggestions yet. Tap a piece &amp; square to suggest.</div>';
+    return;
+  }
+
   const captain = isMyCaptain();
-  suggestions.forEach((s) => {
+  grouped.forEach((g, idx) => {
     const item = document.createElement('div');
-    item.className = 'suggestion-item';
-    const actionBtn = captain ? `<button class="btn brass-btn small" onclick="acceptSuggestion('${s.from}', '${s.to}', '${s.promotion}')">Play ${s.san}</button>` : `<span style="color:#4ade80;font-size:11px;">Sent</span>`;
-    item.innerHTML = `<div><span class="suggestion-move">${s.san}</span> <span style="color:#c2ab94;font-size:12px;">(${s.from}→${s.to}) by <strong>${escapeHtml(s.playerName)}</strong></span></div>${actionBtn}`;
+    const votes = g.voters.length;
+    const isTop = idx === 0 && votes > 1;
+    const iVotedThis = myId && g.voterIds.includes(myId);
+    item.className = `suggestion-item${isTop ? ' top-vote' : ''}`;
+
+    let actions = '';
+    if (captain) {
+      actions = `<button class="btn brass-btn xs" onclick="acceptSuggestion('${g.from}','${g.to}','${g.promotion}')">Play ${escapeHtml(g.san)}</button>`;
+    } else if (!iVotedThis) {
+      actions = `<button class="btn leather-btn xs" onclick="voteSuggestion('${g.from}','${g.to}','${g.promotion}')">+1 Vote</button>`;
+    } else {
+      actions = `<span style="color:#4ade80;font-size:11px;font-weight:700;">Voted ✓</span>`;
+    }
+
+    item.innerHTML = `
+      <div class="sug-left">
+        <div class="sug-move-line">
+          <span class="suggestion-move">${escapeHtml(g.san)}</span>
+          <span style="color:#a88e74;font-size:11px;">${g.from}→${g.to}</span>
+          <span class="vote-pill">${votes} ${votes === 1 ? 'vote' : 'votes'}</span>
+        </div>
+        <div class="sug-voters">By ${g.voters.map(escapeHtml).join(', ')}</div>
+      </div>
+      <div class="sug-actions">${actions}</div>
+    `;
     listEl.appendChild(item);
   });
 }
 
-window.acceptSuggestion = (from, to, promotion) => { socket.emit('captain_play_move', { from, to, promotion }); document.querySelector('.tab-btn[data-tab="board"]').click(); };
+window.acceptSuggestion = (from, to, promotion) => {
+  socket.emit('captain_play_move', { from, to, promotion }, (res) => {
+    if (res && res.error) showToast(res.error);
+  });
+  document.querySelector('.tab-btn[data-tab="board"]').click();
+};
+
+window.voteSuggestion = (from, to, promotion) => {
+  socket.emit('suggest_move', { from, to, promotion });
+  showToast('Vote added!');
+};
+
+document.getElementById('btn-clear-suggestion').addEventListener('click', () => {
+  socket.emit('clear_suggestion');
+});
 
 function squareToCoords(sqName) {
-  const file = sqName.charCodeAt(0) - 97;
-  const rank = 8 - parseInt(sqName[1], 10);
-  return { x: (mySide === 'b' ? 7 - file : file) * 100 + 50, y: (mySide === 'b' ? 7 - rank : rank) * 100 + 50 };
+  const { col, row } = squareToGridIndex(sqName);
+  return { x: col * 100 + 50, y: row * 100 + 50 };
 }
 
 function renderGhostArrows() {
   const svg = document.getElementById('arrow-overlay');
-  svg.innerHTML = `<defs><marker id="arrowhead" markerWidth="6" markerHeight="6" refX="4" refY="3" orient="auto"><polygon points="0 0, 6 3, 0 6" fill="#d9a75a" /></marker></defs>`;
-  if (gameState.turn !== mySide) return;
-  (gameState.suggestions || []).forEach((s) => {
-    const start = squareToCoords(s.from), end = squareToCoords(s.to);
+  svg.innerHTML = `
+    <defs>
+      <marker id="arrowhead" markerWidth="6" markerHeight="6" refX="4.2" refY="3" orient="auto">
+        <polygon points="0 0, 6 3, 0 6" fill="#f0c36d" />
+      </marker>
+    </defs>`;
+  if (!gameState || gameState.turn !== mySide) return;
+  const grouped = groupSuggestions(gameState.suggestions || []);
+
+  grouped.forEach((g) => {
+    const start = squareToCoords(g.from);
+    const end = squareToCoords(g.to);
+    const votes = g.voters.length;
+    const strokeW = Math.min(22, 11 + (votes - 1) * 4);
+
     const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-    line.setAttribute('x1', start.x); line.setAttribute('y1', start.y); line.setAttribute('x2', end.x); line.setAttribute('y2', end.y);
-    line.setAttribute('stroke', 'rgba(217, 167, 90, 0.88)'); line.setAttribute('stroke-width', '14'); line.setAttribute('stroke-linecap', 'round'); line.setAttribute('marker-end', 'url(#arrowhead)');
+    line.setAttribute('x1', start.x);
+    line.setAttribute('y1', start.y);
+    line.setAttribute('x2', end.x);
+    line.setAttribute('y2', end.y);
+    line.setAttribute('stroke', votes > 1 ? 'rgba(245, 198, 92, 0.92)' : 'rgba(217, 167, 90, 0.82)');
+    line.setAttribute('stroke-width', String(strokeW));
+    line.setAttribute('stroke-linecap', 'round');
+    line.setAttribute('marker-end', 'url(#arrowhead)');
     svg.appendChild(line);
+
+    if (votes > 1) {
+      const mx = (start.x + end.x) / 2;
+      const my = (start.y + end.y) / 2;
+      const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      circle.setAttribute('cx', mx);
+      circle.setAttribute('cy', my);
+      circle.setAttribute('r', '22');
+      circle.setAttribute('fill', '#1c1006');
+      circle.setAttribute('stroke', '#f0c36d');
+      circle.setAttribute('stroke-width', '4');
+      svg.appendChild(circle);
+
+      const txt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      txt.setAttribute('x', mx);
+      txt.setAttribute('y', my + 9);
+      txt.setAttribute('text-anchor', 'middle');
+      txt.setAttribute('fill', '#f5d48a');
+      txt.setAttribute('font-size', '26');
+      txt.setAttribute('font-weight', '800');
+      txt.textContent = String(votes);
+      svg.appendChild(txt);
+    }
   });
 }
 
-document.getElementById('chat-form').addEventListener('submit', (e) => { e.preventDefault(); const input = document.getElementById('chat-input'); if (input.value.trim()) { socket.emit('team_chat', { text: input.value }); input.value = ''; } });
-document.getElementById('btn-rematch').addEventListener('click', () => socket.emit('rematch'));
-
-function showGameOverModal(state, ratingSummary) {
-  const modal = document.getElementById('gameover-modal');
-  document.getElementById('modal-title').textContent = state.endReason.toUpperCase();
-  document.getElementById('modal-subtitle').textContent = state.winnerSide ? `${state.teams[state.winnerSide].name} Wins!` : 'Match ended in a Draw.';
-  const box = document.getElementById('modal-rating-box');
-  if (ratingSummary) {
-    const lines = [];
-    if (!ratingSummary.winIsBot) { lines.push(`<div><strong>${escapeHtml(ratingSummary.winTeamStats.displayName)}</strong>: +${ratingSummary.delta} Team ELO (Now ${ratingSummary.winTeamStats.rating})</div>`); lines.push(`<div style="color:#d9a75a;">Squad members upgraded (+25% Captain Bonus)!</div>`); }
-    else lines.push(`<div><strong>Computer AI</strong> won the match!</div>`);
-    if (!ratingSummary.loseIsBot) lines.push(`<div><strong>${escapeHtml(ratingSummary.loseTeamStats.displayName)}</strong>: -${ratingSummary.delta} Team ELO (Now ${ratingSummary.loseTeamStats.rating})</div>`);
-    box.innerHTML = lines.join('');
-  } else box.textContent = 'No ELO change on draw.';
-  modal.classList.remove('hidden');
-}
-
-document.getElementById('btn-close-modal').addEventListener('click', () => document.getElementById('gameover-modal').classList.add('hidden'));
-
-const micBtn = document.getElementById('btn-mic-toggle');
-micBtn.addEventListener('click', async () => {
-  if (!isMicJoined) {
-    try {
-      localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-      isMicJoined = true; isMicMuted = false; updateMicButton();
-      const teammates = gameState.teams[mySide].members.filter((m) => !m.isBot && m.id !== socket.id);
-      for (const tm of teammates) await createPeerConnection(tm.id, true);
-    } catch (err) { alert('Microphone permission denied. Allow microphone access in App Settings or use HTTPS.'); }
-  } else {
-    isMicMuted = !isMicMuted;
-    localStream.getAudioTracks().forEach((track) => { track.enabled = !isMicMuted; });
-    socket.emit('voice_mute_status', { muted: isMicMuted });
-    updateMicButton();
+// ============================================================
+// Chat, Rematch & Game Over Modal
+// ============================================================
+document.getElementById('chat-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const input = document.getElementById('chat-input');
+  if (input.value.trim()) {
+    socket.emit('team_chat', { text: input.value });
+    input.value = '';
   }
 });
 
-function updateMicButton() {
-  if (!isMicJoined) { micBtn.className = 'btn small voice-btn off'; micBtn.textContent = '🎙️ Voice'; }
-  else if (isMicMuted) { micBtn.className = 'btn small voice-btn muted'; micBtn.textContent = '🔇 Muted'; }
-  else { micBtn.className = 'btn small voice-btn on'; micBtn.textContent = '🎙️ Live'; }
+document.getElementById('btn-rematch').addEventListener('click', () => socket.emit('rematch'));
+document.getElementById('btn-modal-rematch').addEventListener('click', () => {
+  document.getElementById('gameover-modal').classList.add('hidden');
+  socket.emit('rematch');
+});
+
+function showGameOverModal(state, ratingSummary) {
+  const modal = document.getElementById('gameover-modal');
+  document.getElementById('modal-title').textContent = (state.endReason || 'GAME OVER').toUpperCase();
+  document.getElementById('modal-subtitle').textContent = state.winnerSide
+    ? `${state.teams[state.winnerSide].name} Wins!`
+    : 'Match ended in a Draw.';
+
+  const box = document.getElementById('modal-rating-box');
+  if (ratingSummary) {
+    const lines = [];
+    if (ratingSummary.winTeam) {
+      const wt = ratingSummary.winTeam;
+      lines.push(`<div><strong>${escapeHtml(wt.name)}</strong>: <span class="delta-pos">+${wt.delta} ELO</span> → ${wt.tier.icon} ${wt.tier.name} (${wt.rating})</div>`);
+    }
+    if (ratingSummary.loseTeam) {
+      const lt = ratingSummary.loseTeam;
+      lines.push(`<div><strong>${escapeHtml(lt.name)}</strong>: <span class="delta-neg">${lt.delta} ELO</span> → ${lt.tier.icon} ${lt.tier.name} (${lt.rating})</div>`);
+    }
+    if (ratingSummary.playerDeltas && ratingSummary.playerDeltas.length > 0) {
+      lines.push(`<hr style="border:none;border-top:1px solid #4d3220;margin:8px 0;">`);
+      ratingSummary.playerDeltas.forEach((pd) => {
+        const cls = pd.delta >= 0 ? 'delta-pos' : 'delta-neg';
+        const sign = pd.delta >= 0 ? '+' : '';
+        const bonus = pd.isCaptain && pd.delta > 0 ? ' <span style="color:#f5b942;font-size:10.5px;">(+25% Cap Bonus)</span>' : '';
+        lines.push(`<div>${escapeHtml(pd.name)}: <span class="${cls}">${sign}${pd.delta}</span> → ${pd.tier.icon} ${pd.rating}${bonus}</div>`);
+      });
+    }
+    box.innerHTML = lines.join('');
+  } else {
+    box.textContent = 'Draw recorded — no ELO rating change.';
+  }
+  modal.classList.remove('hidden');
 }
+
+document.getElementById('btn-close-modal').addEventListener('click', () => {
+  document.getElementById('gameover-modal').classList.add('hidden');
+});
+
+// ============================================================
+// Persistent Leaderboard Modal (Top Teams & Top Players)
+// ============================================================
+let leaderboardData = { teams: [], players: [] };
+let activeLbTab = 'teams';
+
+async function openLeaderboard() {
+  document.getElementById('leaderboard-modal').classList.remove('hidden');
+  await refreshLeaderboard();
+}
+
+async function refreshLeaderboard() {
+  const container = document.getElementById('lb-content');
+  container.innerHTML = '<div class="empty-state">Loading rankings…</div>';
+  try {
+    const res = await fetch(`${currentServerUrl}/api/leaderboard`);
+    if (res.ok) {
+      leaderboardData = await res.json();
+      renderLeaderboard();
+      return;
+    }
+  } catch (e) {}
+  if (socket && socket.connected) {
+    socket.emit('get_leaderboard', (data) => {
+      leaderboardData = data || { teams: [], players: [] };
+      renderLeaderboard();
+    });
+  } else {
+    container.innerHTML = '<div class="empty-state">Connect to the server to load rankings.</div>';
+  }
+}
+
+function renderLeaderboard() {
+  const container = document.getElementById('lb-content');
+  const rows = leaderboardData[activeLbTab] || [];
+  if (rows.length === 0) {
+    container.innerHTML = `<div class="empty-state">No ${activeLbTab} ranked yet. Play a match to appear here!</div>`;
+    return;
+  }
+  container.innerHTML = rows.map((entry, idx) => {
+    const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`;
+    const tier = entry.tier || { name: 'Silver', icon: '🥈', slug: 'silver' };
+    return `
+      <div class="lb-row">
+        <span class="lb-rank">${medal}</span>
+        <span class="lb-name">${escapeHtml(entry.name)}</span>
+        <span class="tier-chip tier-${tier.slug}">${tier.icon} ${tier.name} • ${entry.rating}</span>
+        <span class="lb-record">${entry.wins}W-${entry.losses}L${entry.draws ? `-${entry.draws}D` : ''}</span>
+      </div>`;
+  }).join('');
+}
+
+document.getElementById('btn-open-leaderboard-lobby').addEventListener('click', openLeaderboard);
+document.getElementById('btn-open-leaderboard-game').addEventListener('click', openLeaderboard);
+document.getElementById('btn-modal-leaderboard').addEventListener('click', openLeaderboard);
+document.getElementById('btn-refresh-leaderboard').addEventListener('click', refreshLeaderboard);
+document.getElementById('btn-close-leaderboard').addEventListener('click', () => {
+  document.getElementById('leaderboard-modal').classList.add('hidden');
+});
+document.querySelectorAll('.lb-tab').forEach((tab) => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.lb-tab').forEach((t) => t.classList.remove('active'));
+    tab.classList.add('active');
+    activeLbTab = tab.dataset.lb;
+    renderLeaderboard();
+  });
+});
+
+// ============================================================
+// Team-Only WebRTC Voice Chat with AnalyserNode Speaking Glow
+// ============================================================
+const topMicBtn = document.getElementById('btn-mic-topbar');
+const joinVoiceBtn = document.getElementById('btn-voice-join');
+const muteVoiceBtn = document.getElementById('btn-voice-mute');
+const leaveVoiceBtn = document.getElementById('btn-voice-leave');
+const voiceWarning = document.getElementById('voice-warning');
+const micMeterWrap = document.getElementById('mic-meter-wrap');
+const micMeterFill = document.getElementById('mic-meter-fill');
+
+function updateVoiceUI() {
+  if (!isMicJoined) {
+    topMicBtn.className = 'btn small voice-btn off';
+    topMicBtn.innerHTML = '🎙️ <span class="hide-xs">Voice</span>';
+    joinVoiceBtn.classList.remove('hidden');
+    muteVoiceBtn.classList.add('hidden');
+    leaveVoiceBtn.classList.add('hidden');
+    micMeterWrap.classList.add('hidden');
+  } else {
+    joinVoiceBtn.classList.add('hidden');
+    muteVoiceBtn.classList.remove('hidden');
+    leaveVoiceBtn.classList.remove('hidden');
+    micMeterWrap.classList.remove('hidden');
+    if (isMicMuted) {
+      topMicBtn.className = 'btn small voice-btn muted';
+      topMicBtn.innerHTML = '🔇 <span class="hide-xs">Muted</span>';
+      muteVoiceBtn.textContent = 'Unmute';
+      micMeterFill.style.width = '0%';
+    } else {
+      topMicBtn.className = 'btn small voice-btn on';
+      topMicBtn.innerHTML = '🎙️ <span class="hide-xs">Live</span>';
+      muteVoiceBtn.textContent = 'Mute';
+    }
+  }
+}
+
+function showVoiceWarning(msg) {
+  voiceWarning.textContent = msg;
+  voiceWarning.classList.remove('hidden');
+}
+
+function startMicSpeakingMonitor(stream) {
+  stopMicSpeakingMonitor();
+  try {
+    micAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const source = micAudioCtx.createMediaStreamSource(stream);
+    micAnalyser = micAudioCtx.createAnalyser();
+    micAnalyser.fftSize = 256;
+    source.connect(micAnalyser);
+    const dataArray = new Uint8Array(micAnalyser.frequencyBinCount);
+
+    micMonitorTimer = setInterval(() => {
+      if (!isMicJoined || isMicMuted || !micAnalyser) {
+        micMeterFill.style.width = '0%';
+        if (lastLocalSpeaking) setLocalSpeaking(false);
+        return;
+      }
+      micAnalyser.getByteTimeDomainData(dataArray);
+      let sumSq = 0;
+      for (let i = 0; i < dataArray.length; i++) {
+        const norm = (dataArray[i] - 128) / 128;
+        sumSq += norm * norm;
+      }
+      const rms = Math.sqrt(sumSq / dataArray.length);
+      const pct = Math.min(100, Math.round(rms * 320));
+      micMeterFill.style.width = `${pct}%`;
+
+      const now = Date.now();
+      if (rms > 0.045) {
+        silenceSince = 0;
+        if (!lastLocalSpeaking) setLocalSpeaking(true);
+      } else if (lastLocalSpeaking) {
+        if (!silenceSince) silenceSince = now;
+        if (now - silenceSince > 420) setLocalSpeaking(false);
+      }
+    }, 90);
+  } catch (e) {}
+}
+
+function setLocalSpeaking(speaking) {
+  lastLocalSpeaking = speaking;
+  if (socket) {
+    if (speaking) speakingMembers.add(socket.id);
+    else speakingMembers.delete(socket.id);
+    const row = document.querySelector(`.member-item[data-member-id="${socket.id}"]`);
+    if (row) row.classList.toggle('speaking', speaking);
+    socket.emit('voice_speaking', { speaking });
+  }
+}
+
+function stopMicSpeakingMonitor() {
+  if (micMonitorTimer) { clearInterval(micMonitorTimer); micMonitorTimer = null; }
+  if (micAudioCtx) {
+    try { micAudioCtx.close(); } catch (e) {}
+    micAudioCtx = null;
+  }
+  micAnalyser = null;
+  lastLocalSpeaking = false;
+  silenceSince = 0;
+}
+
+async function joinVoice() {
+  voiceWarning.classList.add('hidden');
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    const insecure = window.location.protocol === 'http:' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1';
+    showVoiceWarning(
+      insecure
+        ? '⚠️ Microphone is blocked on plain HTTP. Open this app over HTTPS or http://localhost:3000 (or grant mic permission in the Android app).'
+        : '⚠️ Microphone API is not available in this browser.'
+    );
+    return;
+  }
+  try {
+    localStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      video: false
+    });
+    isMicJoined = true;
+    isMicMuted = false;
+    updateVoiceUI();
+    startMicSpeakingMonitor(localStream);
+
+    socket.emit('voice_join', async (res) => {
+      if (res && res.peers) {
+        for (const peer of res.peers) {
+          await createPeerConnection(peer.id, true);
+        }
+      }
+    });
+    showToast('Joined private team voice chat!');
+  } catch (err) {
+    const insecure = window.location.protocol === 'http:' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1';
+    showVoiceWarning(
+      insecure
+        ? '⚠️ Mic blocked on HTTP. Use HTTPS or localhost to enable live team voice.'
+        : '⚠️ Microphone permission denied. Allow microphone access in browser or app settings.'
+    );
+  }
+}
+
+function toggleMute() {
+  if (!isMicJoined || !localStream) return;
+  isMicMuted = !isMicMuted;
+  localStream.getAudioTracks().forEach((track) => { track.enabled = !isMicMuted; });
+  if (isMicMuted) setLocalSpeaking(false);
+  socket.emit('voice_mute_status', { muted: isMicMuted });
+  updateVoiceUI();
+}
+
+function closeAllPeerConnections() {
+  Object.keys(peers).forEach((id) => {
+    try { peers[id].close(); } catch (e) {}
+    delete peers[id];
+  });
+  document.getElementById('audio-container').innerHTML = '';
+  updatePeerCount();
+}
+
+function leaveVoice() {
+  if (!isMicJoined && !localStream) return;
+  setLocalSpeaking(false);
+  stopMicSpeakingMonitor();
+  if (localStream) {
+    localStream.getTracks().forEach((t) => t.stop());
+    localStream = null;
+  }
+  isMicJoined = false;
+  isMicMuted = false;
+  closeAllPeerConnections();
+  if (socket && socket.connected) socket.emit('voice_leave');
+  updateVoiceUI();
+}
+
+topMicBtn.addEventListener('click', () => {
+  if (!isMicJoined) joinVoice();
+  else toggleMute();
+});
+joinVoiceBtn.addEventListener('click', joinVoice);
+muteVoiceBtn.addEventListener('click', toggleMute);
+leaveVoiceBtn.addEventListener('click', () => {
+  leaveVoice();
+  showToast('Left team voice chat.');
+});
 
 async function createPeerConnection(peerId, isInitiator) {
   if (peers[peerId]) return peers[peerId];
   const pc = new RTCPeerConnection(rtcConfig);
   peers[peerId] = pc;
   if (localStream) localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
-  pc.onicecandidate = (event) => { if (event.candidate) socket.emit('webrtc_signal', { targetId: peerId, signal: { candidate: event.candidate } }); };
+  pc.onicecandidate = (event) => {
+    if (event.candidate) socket.emit('webrtc_signal', { targetId: peerId, signal: { candidate: event.candidate } });
+  };
   pc.ontrack = (event) => {
     let audioEl = document.getElementById(`audio-${peerId}`);
-    if (!audioEl) { audioEl = document.createElement('audio'); audioEl.id = `audio-${peerId}`; audioEl.autoplay = true; document.getElementById('audio-container').appendChild(audioEl); }
+    if (!audioEl) {
+      audioEl = document.createElement('audio');
+      audioEl.id = `audio-${peerId}`;
+      audioEl.autoplay = true;
+      audioEl.playsInline = true;
+      document.getElementById('audio-container').appendChild(audioEl);
+    }
     audioEl.srcObject = event.streams[0];
     updatePeerCount();
   };
-  if (isInitiator) { const offer = await pc.createOffer(); await pc.setLocalDescription(offer); socket.emit('webrtc_signal', { targetId: peerId, signal: { sdp: pc.localDescription } }); }
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+      delete peers[peerId];
+      const audioEl = document.getElementById(`audio-${peerId}`);
+      if (audioEl) audioEl.remove();
+      updatePeerCount();
+    }
+  };
+  if (isInitiator) {
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    socket.emit('webrtc_signal', { targetId: peerId, signal: { sdp: pc.localDescription } });
+  }
   updatePeerCount();
   return pc;
 }
 
-function updatePeerCount() { document.getElementById('voice-peer-count').textContent = `${Object.keys(peers).length} connected`; }
+function updatePeerCount() {
+  const count = Object.keys(peers).length + (isMicJoined ? 1 : 0);
+  document.getElementById('voice-peer-count').textContent = `${count} in voice`;
+}
 
-connectToGameServer(savedServerUrl);
+// Start connection!
+connectToGameServer(currentServerUrl);

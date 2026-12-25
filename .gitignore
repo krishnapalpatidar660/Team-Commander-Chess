@@ -3,6 +3,7 @@ dist/
 build/
 .gradle/
 local.properties
+server/data/
 .env
 .DS_Store
 *.log

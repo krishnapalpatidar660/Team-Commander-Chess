@@ -3,121 +3,236 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#160d08" />
-  <title>Team Commander Chess App</title>
+  <meta name="theme-color" content="#140c07" />
+  <title>Team Commander Chess — Tabletop Edition</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Lora:ital,wght@0,400;0,600;1,400&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Lora:ital,wght@0,400;0,600;1,400&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
   <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
 </head>
 <body>
+  <!-- Shared SVG definitions for ultra-realistic Boxwood & Rosewood Staunton pieces -->
+  <svg width="0" height="0" style="position:absolute;pointer-events:none;" aria-hidden="true">
+    <defs>
+      <linearGradient id="realBoxwood" x1="12%" y1="8%" x2="88%" y2="92%">
+        <stop offset="0%" stop-color="#fffdf5" />
+        <stop offset="22%" stop-color="#f2dab0" />
+        <stop offset="56%" stop-color="#d4a660" />
+        <stop offset="86%" stop-color="#a87534" />
+        <stop offset="100%" stop-color="#784e1d" />
+      </linearGradient>
+      <linearGradient id="boxwoodSpec" x1="0%" y1="0%" x2="100%" y2="0%">
+        <stop offset="0%" stop-color="#ffffff" stop-opacity="0.72" />
+        <stop offset="28%" stop-color="#fff4d6" stop-opacity="0.22" />
+        <stop offset="70%" stop-color="#8a5a22" stop-opacity="0.08" />
+        <stop offset="100%" stop-color="#5c3810" stop-opacity="0.45" />
+      </linearGradient>
+      <linearGradient id="boxwoodCollar" x1="0%" y1="0%" x2="100%" y2="0%">
+        <stop offset="0%" stop-color="#f9e6c1" />
+        <stop offset="32%" stop-color="#fff6e0" />
+        <stop offset="62%" stop-color="#c49147" />
+        <stop offset="100%" stop-color="#6e4618" />
+      </linearGradient>
+      <linearGradient id="realEbony" x1="12%" y1="6%" x2="90%" y2="94%">
+        <stop offset="0%" stop-color="#7a5842" />
+        <stop offset="20%" stop-color="#452e20" />
+        <stop offset="52%" stop-color="#22140d" />
+        <stop offset="82%" stop-color="#120905" />
+        <stop offset="100%" stop-color="#060302" />
+      </linearGradient>
+      <linearGradient id="ebonyCollar" x1="0%" y1="0%" x2="100%" y2="0%">
+        <stop offset="0%" stop-color="#6e4e3a" />
+        <stop offset="26%" stop-color="#8a664f" />
+        <stop offset="58%" stop-color="#26170f" />
+        <stop offset="100%" stop-color="#070302" />
+      </linearGradient>
+      <linearGradient id="baizeFelt" x1="0%" y1="0%" x2="100%" y2="0%">
+        <stop offset="0%" stop-color="#0e3a1c" />
+        <stop offset="50%" stop-color="#22753d" />
+        <stop offset="100%" stop-color="#0b2d15" />
+      </linearGradient>
+    </defs>
+  </svg>
+
+  <!-- ==================== LOBBY SCREEN ==================== -->
   <div id="lobby-screen" class="screen active">
     <div class="lobby-card wood-plaque">
       <div class="app-top-badge">
-        <span class="brass-plate">MOBILE APP • TABLETOP EDITION</span>
-        <span id="conn-dot" class="conn-status offline">● Connecting...</span>
+        <span class="brass-plate">TABLETOP EDITION • LIVE VOICE &amp; RANKED</span>
+        <div class="top-badge-right">
+          <button id="btn-open-leaderboard-lobby" class="btn small leather-btn">🏆 Leaderboard</button>
+          <button id="btn-toggle-server-bar" class="btn small leather-btn" title="Configure Server URL">🌐 Server</button>
+          <span id="conn-dot" class="conn-status offline">● Connecting...</span>
+        </div>
       </div>
 
-      <h1>TEAM COMMANDER CHESS</h1>
-      <p class="subtitle">Carved Boxwood &amp; Ebony Board • Live Squad Voice • Ghost Suggestions • Auto Computer AI</p>
+      <header class="lobby-header">
+        <h1>TEAM COMMANDER CHESS</h1>
+        <p class="subtitle">Handcrafted Boxwood &amp; Rosewood Board • Team Voice Tactics • Persistent Dual ELO Ranks</p>
+      </header>
 
-      <div class="server-bar">
+      <div id="server-bar" class="server-bar hidden">
         <div class="server-row">
-          <label>🌐 Game Server URL:</label>
+          <label for="server-url">🌐 Game Server URL (for Android / LAN Wi-Fi / HTTPS hosting)</label>
           <button id="btn-save-server" class="btn small brass-btn">Connect</button>
         </div>
         <input type="text" id="server-url" placeholder="e.g. http://192.168.1.15:3000 or https://your-app.onrender.com" />
       </div>
 
-      <div class="form-group">
-        <label>Your Player Callsign</label>
-        <input type="text" id="player-name" placeholder="e.g. Kp" maxlength="18" />
+      <div class="form-group callsign-group">
+        <label for="player-name">Your Player Callsign</label>
+        <input type="text" id="player-name" placeholder="Enter your name (e.g. Kp)" maxlength="18" autocomplete="nickname" />
       </div>
 
-      <div class="lobby-grid">
-        <div class="lobby-box">
-          <h3>Host New Table</h3>
-          <p>Play as White Team Captain vs. Computer AI or share your 6-digit ID with friends.</p>
-          <input type="text" id="create-team-name" placeholder="Team Name (e.g. Royal Knights)" maxlength="22" />
-          <label class="mini-label">Computer AI Level (when Black seat is empty):</label>
-          <select id="bot-difficulty" class="wood-select">
-            <option value="easy">Club Novice (Easy AI)</option>
-            <option value="medium" selected>Tournament Tactician (Medium AI)</option>
-            <option value="hard">Grandmaster Automaton (Hard AI)</option>
-          </select>
-          <button id="btn-create-room" class="btn brass-btn">Start Table &amp; Get ID</button>
-        </div>
+      <!-- Clear Two-Mode Selector -->
+      <div class="mode-switcher" role="tablist" aria-label="Game Mode">
+        <button class="mode-tab active" data-mode="team" role="tab" aria-selected="true">
+          <span class="mode-icon">⚔️</span>
+          <span class="mode-copy">
+            <strong>Play with Friends</strong>
+            <small>Team Mode • 2v2, 3v3 &amp; Open Squad</small>
+          </span>
+        </button>
+        <button class="mode-tab" data-mode="ai" role="tab" aria-selected="false">
+          <span class="mode-icon">🤖</span>
+          <span class="mode-copy">
+            <strong>Play vs Computer AI</strong>
+            <small>Solo Mode • Easy, Moderate &amp; Difficult</small>
+          </span>
+        </button>
+      </div>
 
-        <div class="lobby-box">
-          <h3>Join Table by ID</h3>
-          <p>Enter a 6-digit Game ID to join a squad or replace the Black AI.</p>
-          <input type="text" id="join-room-id" placeholder="6-Digit Game ID (e.g. A7K9P2)" maxlength="6" style="text-transform: uppercase;" />
-          <input type="text" id="join-team-name" placeholder="Team Name (if taking Black side)" maxlength="22" />
-          <div class="side-select">
-            <label><input type="radio" name="side-choice" value="auto" checked /> Auto</label>
-            <label><input type="radio" name="side-choice" value="w" /> White</label>
-            <label><input type="radio" name="side-choice" value="b" /> Black</label>
+      <!-- MODE A: PLAY WITH FRIENDS (TEAM MODE) -->
+      <div id="mode-panel-team" class="mode-panel active">
+        <div class="lobby-grid">
+          <div class="lobby-box">
+            <div class="box-kicker">HOST A SQUAD</div>
+            <h3>Create Team Table</h3>
+            <p>Start a waiting lobby with a 6-digit Table ID and Invite Link. No AI takes over unless you choose to start vs AI.</p>
+            <label class="mini-label" for="create-team-name">Your Squad Name</label>
+            <input type="text" id="create-team-name" placeholder="e.g. Royal Knights" maxlength="22" />
+            <label class="mini-label">Team Format</label>
+            <div class="size-pills" id="team-size-pills">
+              <button type="button" class="size-pill" data-size="2v2">2v2</button>
+              <button type="button" class="size-pill" data-size="3v3">3v3</button>
+              <button type="button" class="size-pill active" data-size="open">Open Squad</button>
+            </div>
+            <button id="btn-create-team-room" class="btn brass-btn full-btn">Create Waiting Lobby &amp; Get ID</button>
           </div>
-          <button id="btn-join-room" class="btn leather-btn">Join Match</button>
+
+          <div class="lobby-box">
+            <div class="box-kicker">JOIN A SQUAD</div>
+            <h3>Join by 6-Digit ID</h3>
+            <p>Enter your friend's Table ID to join White as a teammate or Black as the opposing squad.</p>
+            <label class="mini-label" for="join-room-id">6-Digit Table ID</label>
+            <input type="text" id="join-room-id" placeholder="e.g. A7K9P2" maxlength="6" style="text-transform: uppercase; letter-spacing: 2px; font-family: 'JetBrains Mono', monospace;" />
+            <label class="mini-label" for="join-team-name">Team Name (if leading Black)</label>
+            <input type="text" id="join-team-name" placeholder="e.g. Ebony Vanguard" maxlength="22" />
+            <div class="side-select">
+              <label><input type="radio" name="side-choice" value="auto" checked /> Auto</label>
+              <label><input type="radio" name="side-choice" value="w" /> White Squad</label>
+              <label><input type="radio" name="side-choice" value="b" /> Black Squad</label>
+            </div>
+            <button id="btn-join-room" class="btn leather-btn full-btn">Join Match</button>
+          </div>
         </div>
       </div>
+
+      <!-- MODE B: PLAY VS COMPUTER AI (SOLO MODE) -->
+      <div id="mode-panel-ai" class="mode-panel">
+        <div class="lobby-box ai-solo-box">
+          <div class="box-kicker">SOLO PRACTICE &amp; RANKED</div>
+          <h3>Challenge the Grandmaster Automaton</h3>
+          <p>Play White immediately against the built-in Minimax chess engine. Your wins &amp; losses still update your persistent Rank Tier and ELO.</p>
+          <label class="mini-label" for="ai-team-name">Your Club / Team Name (optional)</label>
+          <input type="text" id="ai-team-name" placeholder="e.g. Royal Knights" maxlength="22" />
+          <label class="mini-label">Choose AI Difficulty</label>
+          <div class="difficulty-grid" id="ai-difficulty-grid">
+            <button type="button" class="diff-card" data-diff="easy">
+              <span class="diff-emoji">♟️</span>
+              <strong>Easy</strong>
+              <span class="diff-elo">~1050 ELO • Novice</span>
+              <small>Relaxed play, great for learning tactics.</small>
+            </button>
+            <button type="button" class="diff-card active" data-diff="medium">
+              <span class="diff-emoji">♞</span>
+              <strong>Moderate</strong>
+              <span class="diff-elo">~1350 ELO • Club</span>
+              <small>2-ply Minimax search with positional play.</small>
+            </button>
+            <button type="button" class="diff-card" data-diff="hard">
+              <span class="diff-emoji">♛</span>
+              <strong>Difficult</strong>
+              <span class="diff-elo">~1650 ELO • Master</span>
+              <small>3-ply alpha-beta tactical calculation.</small>
+            </button>
+          </div>
+          <button id="btn-start-ai-room" class="btn brass-btn full-btn">Start Solo Match vs AI</button>
+        </div>
+      </div>
+
       <div id="lobby-error" class="error-banner hidden"></div>
     </div>
   </div>
 
+  <!-- ==================== GAME SCREEN ==================== -->
   <div id="game-screen" class="screen">
     <header class="topbar">
       <div class="topbar-left">
-        <div class="room-pill" id="copy-room-btn">
+        <button id="btn-leave-room" class="btn small leather-btn" title="Back to Lobby">← Lobby</button>
+        <div class="room-pill" id="copy-room-btn" title="Click to copy Table ID">
           ID: <strong id="display-room-id">------</strong> 📋
         </div>
+        <button id="btn-share-invite" class="btn small leather-btn hide-xs" title="Share Invite Link">🔗 Invite</button>
         <div class="turn-indicator" id="turn-banner">Ready</div>
       </div>
 
       <div class="topbar-right">
-        <button id="btn-sound-toggle" class="btn small leather-btn">🔊</button>
-        <button id="btn-mic-toggle" class="btn small voice-btn off">🎙️ Voice</button>
-        <button id="btn-rematch" class="btn small brass-btn hidden">↻ Reset</button>
+        <button id="btn-open-leaderboard-game" class="btn small leather-btn" title="Rankings">🏆 <span class="hide-xs">Ranks</span></button>
+        <button id="btn-sound-toggle" class="btn small leather-btn" title="Toggle wood sounds">🔊</button>
+        <button id="btn-mic-topbar" class="btn small voice-btn off" title="Join Team Voice">🎙️ <span class="hide-xs">Voice</span></button>
+        <button id="btn-rematch" class="btn small brass-btn hidden">↻ Rematch</button>
       </div>
     </header>
 
     <nav class="mobile-tabs">
       <button class="tab-btn active" data-tab="board">♟️ Board</button>
       <button class="tab-btn" data-tab="suggestions">📜 Moves <span id="tab-sug-badge" class="mini-badge">0</span></button>
-      <button class="tab-btn" data-tab="squad">👥 Squad &amp; Notes</button>
+      <button class="tab-btn" data-tab="squad">👥 Squad &amp; Voice</button>
     </nav>
 
     <main class="tabletop-layout">
+      <!-- LEFT PANEL: TEAMS, ROSTERS & VOICE -->
       <aside class="panel left-panel" id="panel-squad">
-        <div class="parlor-card">
+        <div class="parlor-card team-card" id="card-team-b">
           <div class="team-header">
             <div>
-              <span class="side-tag black">BLACK (EBONY)</span>
-              <h3 id="name-team-b">Grandmaster Automaton</h3>
+              <span class="side-tag black">BLACK • EBONY</span>
+              <h3 id="name-team-b">Waiting for Challenger...</h3>
             </div>
-            <div class="rank-pill" id="rank-team-b">AI 1350</div>
+            <div class="rank-pill" id="rank-team-b">OPEN</div>
           </div>
           <div id="bot-control-bar" class="bot-bar hidden">
-            <span>🤖 AI Level:</span>
+            <span>🤖 AI Strength:</span>
             <select id="live-bot-difficulty" class="wood-select mini">
-              <option value="easy">Easy</option>
-              <option value="medium">Medium</option>
-              <option value="hard">Hard</option>
+              <option value="easy">Easy (1050)</option>
+              <option value="medium">Moderate (1350)</option>
+              <option value="hard">Difficult (1650)</option>
             </select>
           </div>
           <div class="captured-tray" id="captured-by-b"></div>
           <ul class="member-list" id="members-b"></ul>
         </div>
 
-        <div class="parlor-card">
+        <div class="parlor-card team-card" id="card-team-w">
           <div class="team-header">
             <div>
-              <span class="side-tag white">WHITE (BOXWOOD)</span>
+              <span class="side-tag white">WHITE • BOXWOOD</span>
               <h3 id="name-team-w">Team White</h3>
             </div>
-            <div class="rank-pill" id="rank-team-w">ELO 1200</div>
+            <div class="rank-pill" id="rank-team-w">🥈 Silver • 1200</div>
           </div>
           <div class="captured-tray" id="captured-by-w"></div>
           <ul class="member-list" id="members-w"></ul>
@@ -126,17 +241,58 @@
         <div class="parlor-card voice-box">
           <div class="voice-title">
             <span>🎙️ Team-Only Voice</span>
-            <span id="voice-peer-count" class="badge">0 connected</span>
+            <span id="voice-peer-count" class="badge">0 in voice</span>
           </div>
-          <p class="voice-hint">Tap <strong>🎙️ Voice</strong> in the top bar to talk live with your teammates.</p>
+          <p class="voice-hint">Private audio strictly for your squad — opponents never hear you.</p>
+          <div class="voice-controls">
+            <button id="btn-voice-join" class="btn small brass-btn">Join Voice</button>
+            <button id="btn-voice-mute" class="btn small leather-btn hidden">Mute</button>
+            <button id="btn-voice-leave" class="btn small danger-btn hidden">Leave</button>
+          </div>
+          <div id="mic-meter-wrap" class="mic-meter-wrap hidden">
+            <span class="mic-meter-label">Your Mic</span>
+            <div class="mic-meter-track"><div id="mic-meter-fill" class="mic-meter-fill"></div></div>
+          </div>
+          <div id="voice-warning" class="voice-warning hidden"></div>
           <div id="audio-container"></div>
         </div>
       </aside>
 
+      <!-- CENTER PANEL: WAITING BANNER + WOODEN BOARD + PGN STRIP -->
       <section class="board-section active-tab" id="panel-board">
+        <!-- Waiting Lobby Banner (shown only in Team Mode when opponent side is empty) -->
+        <div id="waiting-banner" class="waiting-banner wood-plaque hidden">
+          <div class="waiting-header">
+            <span class="pulse-dot"></span>
+            <strong>Waiting for Opposing Squad to Join</strong>
+            <span id="waiting-format-pill" class="badge">Open Squad</span>
+          </div>
+          <div class="waiting-body">
+            <div class="waiting-id-box">
+              <span class="waiting-id-label">TABLE ID</span>
+              <span id="waiting-room-id" class="waiting-id-code">------</span>
+            </div>
+            <div class="waiting-actions">
+              <button id="btn-wait-copy" class="btn small brass-btn">📋 Copy ID</button>
+              <button id="btn-wait-share" class="btn small leather-btn">🔗 Share Link</button>
+              <button id="btn-wait-switch" class="btn small leather-btn">⇄ Switch Side</button>
+            </div>
+          </div>
+          <div class="waiting-ai-fallback">
+            <span>No friend ready right now?</span>
+            <select id="waiting-ai-diff" class="wood-select mini">
+              <option value="easy">Easy AI</option>
+              <option value="medium" selected>Moderate AI</option>
+              <option value="hard">Difficult AI</option>
+            </select>
+            <button id="btn-start-vs-ai-now" class="btn small brass-btn">🤖 Start vs AI Instead</button>
+          </div>
+        </div>
+
         <div class="role-banner" id="role-banner">Loading seat...</div>
 
         <div class="wooden-board-frame">
+          <div class="board-lamp-glow"></div>
           <div class="brass-corner tl"></div>
           <div class="brass-corner tr"></div>
           <div class="brass-corner bl"></div>
@@ -145,28 +301,38 @@
           <div class="coords-files top" id="files-top"></div>
           <div class="board-middle-row">
             <div class="coords-ranks left" id="ranks-left"></div>
-            <div class="board-felt-inset">
+            <div class="board-felt-inset" id="board-felt-inset">
               <div id="chessboard" class="chessboard"></div>
               <svg id="arrow-overlay" class="arrow-overlay" viewBox="0 0 800 800"></svg>
+              <div id="piece-anim-layer" class="piece-anim-layer"></div>
             </div>
             <div class="coords-ranks right" id="ranks-right"></div>
           </div>
           <div class="coords-files bottom" id="files-bottom"></div>
         </div>
 
-        <div class="board-footer">
-          <span id="move-instruction">Tap a wooden piece to lift it, then tap destination.</span>
+        <!-- Physical Chess Score Sheet (PGN) Strip -->
+        <div class="pgn-strip">
+          <div class="pgn-label">SCORE</div>
+          <div id="pgn-moves" class="pgn-moves">
+            <span class="pgn-empty">Game moves will appear here…</span>
+          </div>
+          <div id="move-instruction" class="pgn-hint">Tap a piece to lift it.</div>
         </div>
       </section>
 
+      <!-- RIGHT PANEL: SUGGESTIONS + PRIVATE SQUAD CHAT -->
       <aside class="panel right-panel" id="panel-suggestions">
         <div class="parlor-card suggestions-box">
           <div class="panel-header">
-            <h3>📜 Teammate Suggestions</h3>
-            <span class="badge" id="suggestion-count">0</span>
+            <h3>📜 Move Suggestions</h3>
+            <div class="panel-header-actions">
+              <button id="btn-clear-suggestion" class="btn small leather-btn hidden" title="Clear my vote">Clear</button>
+              <span class="badge" id="suggestion-count">0</span>
+            </div>
           </div>
           <p class="small-note">
-            Teammates mark ghost arrows. Only the <strong>Captain</strong> plays the official wood piece.
+            Teammates place glowing brass arrows &amp; vote. Only the <strong>Captain</strong> plays the official move.
           </p>
           <div id="suggestions-list" class="suggestions-list">
             <div class="empty-state">No move suggestions yet.</div>
@@ -176,10 +342,11 @@
         <div class="parlor-card chat-box">
           <div class="panel-header">
             <h3>✒️ Private Squad Notes</h3>
+            <span class="badge">Team Only</span>
           </div>
           <div id="chat-messages" class="chat-messages"></div>
           <form id="chat-form" class="chat-form">
-            <input type="text" id="chat-input" placeholder="Message your team only..." maxlength="200" />
+            <input type="text" id="chat-input" placeholder="Message your squad only..." maxlength="200" />
             <button type="submit" class="btn brass-btn small">Send</button>
           </form>
         </div>
@@ -187,15 +354,57 @@
     </main>
   </div>
 
+  <!-- ==================== GAME OVER MODAL ==================== -->
   <div id="gameover-modal" class="modal hidden">
     <div class="modal-card wood-plaque">
       <div class="brass-plate">MATCH CONCLUDED</div>
-      <h2 id="modal-title">Checkmate!</h2>
+      <h2 id="modal-title">CHECKMATE</h2>
       <p id="modal-subtitle">Team White Wins!</p>
       <div id="modal-rating-box" class="rating-summary"></div>
-      <button id="btn-close-modal" class="btn brass-btn">Inspect Board</button>
+      <div class="modal-actions">
+        <button id="btn-modal-rematch" class="btn brass-btn hidden">↻ Play Rematch</button>
+        <button id="btn-modal-leaderboard" class="btn leather-btn">🏆 Leaderboard</button>
+        <button id="btn-close-modal" class="btn leather-btn">Inspect Board</button>
+      </div>
     </div>
   </div>
+
+  <!-- ==================== LEADERBOARD MODAL ==================== -->
+  <div id="leaderboard-modal" class="modal hidden">
+    <div class="modal-card leaderboard-card wood-plaque">
+      <div class="modal-header-row">
+        <div>
+          <div class="brass-plate">HALL OF CHAMPIONS</div>
+          <h2>Rankings &amp; Tiers</h2>
+        </div>
+        <div class="modal-header-btns">
+          <button id="btn-refresh-leaderboard" class="btn small leather-btn">↻ Refresh</button>
+          <button id="btn-close-leaderboard" class="btn small leather-btn">✕</button>
+        </div>
+      </div>
+
+      <div class="tier-legend">
+        <span class="tier-chip tier-bronze">🥉 Bronze &lt;1100</span>
+        <span class="tier-chip tier-silver">🥈 Silver 1100–1249</span>
+        <span class="tier-chip tier-gold">🥇 Gold 1250–1399</span>
+        <span class="tier-chip tier-platinum">💎 Platinum 1400–1599</span>
+        <span class="tier-chip tier-diamond">💠 Diamond 1600–1799</span>
+        <span class="tier-chip tier-grandmaster">👑 GM 1800+</span>
+      </div>
+
+      <div class="lb-tabs">
+        <button class="lb-tab active" data-lb="teams">🛡️ Top Teams</button>
+        <button class="lb-tab" data-lb="players">♟️ Top Players</button>
+      </div>
+
+      <div id="lb-content" class="lb-content">
+        <div class="empty-state">Loading rankings...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Non-blocking brass toast -->
+  <div id="toast" class="toast hidden"></div>
 
   <script src="app.js"></script>
 </body>
