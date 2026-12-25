@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#160d08" />
+  <title>Team Commander Chess App</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Lora:ital,wght@0,400;0,600;1,400&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+</head>
+<body>
+  <div id="lobby-screen" class="screen active">
+    <div class="lobby-card wood-plaque">
+      <div class="app-top-badge">
+        <span class="brass-plate">MOBILE APP • TABLETOP EDITION</span>
+        <span id="conn-dot" class="conn-status offline">● Connecting...</span>
+      </div>
+
+      <h1>TEAM COMMANDER CHESS</h1>
+      <p class="subtitle">Carved Boxwood &amp; Ebony Board • Live Squad Voice • Ghost Suggestions • Auto Computer AI</p>
+
+      <div class="server-bar">
+        <div class="server-row">
+          <label>🌐 Game Server URL:</label>
+          <button id="btn-save-server" class="btn small brass-btn">Connect</button>
+        </div>
+        <input type="text" id="server-url" placeholder="e.g. http://192.168.1.15:3000 or https://your-app.onrender.com" />
+      </div>
+
+      <div class="form-group">
+        <label>Your Player Callsign</label>
+        <input type="text" id="player-name" placeholder="e.g. Kp" maxlength="18" />
+      </div>
+
+      <div class="lobby-grid">
+        <div class="lobby-box">
+          <h3>Host New Table</h3>
+          <p>Play as White Team Captain vs. Computer AI or share your 6-digit ID with friends.</p>
+          <input type="text" id="create-team-name" placeholder="Team Name (e.g. Royal Knights)" maxlength="22" />
+          <label class="mini-label">Computer AI Level (when Black seat is empty):</label>
+          <select id="bot-difficulty" class="wood-select">
+            <option value="easy">Club Novice (Easy AI)</option>
+            <option value="medium" selected>Tournament Tactician (Medium AI)</option>
+            <option value="hard">Grandmaster Automaton (Hard AI)</option>
+          </select>
+          <button id="btn-create-room" class="btn brass-btn">Start Table &amp; Get ID</button>
+        </div>
+
+        <div class="lobby-box">
+          <h3>Join Table by ID</h3>
+          <p>Enter a 6-digit Game ID to join a squad or replace the Black AI.</p>
+          <input type="text" id="join-room-id" placeholder="6-Digit Game ID (e.g. A7K9P2)" maxlength="6" style="text-transform: uppercase;" />
+          <input type="text" id="join-team-name" placeholder="Team Name (if taking Black side)" maxlength="22" />
+          <div class="side-select">
+            <label><input type="radio" name="side-choice" value="auto" checked /> Auto</label>
+            <label><input type="radio" name="side-choice" value="w" /> White</label>
+            <label><input type="radio" name="side-choice" value="b" /> Black</label>
+          </div>
+          <button id="btn-join-room" class="btn leather-btn">Join Match</button>
+        </div>
+      </div>
+      <div id="lobby-error" class="error-banner hidden"></div>
+    </div>
+  </div>
+
+  <div id="game-screen" class="screen">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="room-pill" id="copy-room-btn">
+          ID: <strong id="display-room-id">------</strong> 📋
+        </div>
+        <div class="turn-indicator" id="turn-banner">Ready</div>
+      </div>
+
+      <div class="topbar-right">
+        <button id="btn-sound-toggle" class="btn small leather-btn">🔊</button>
+        <button id="btn-mic-toggle" class="btn small voice-btn off">🎙️ Voice</button>
+        <button id="btn-rematch" class="btn small brass-btn hidden">↻ Reset</button>
+      </div>
+    </header>
+
+    <nav class="mobile-tabs">
+      <button class="tab-btn active" data-tab="board">♟️ Board</button>
+      <button class="tab-btn" data-tab="suggestions">📜 Moves <span id="tab-sug-badge" class="mini-badge">0</span></button>
+      <button class="tab-btn" data-tab="squad">👥 Squad &amp; Notes</button>
+    </nav>
+
+    <main class="tabletop-layout">
+      <aside class="panel left-panel" id="panel-squad">
+        <div class="parlor-card">
+          <div class="team-header">
+            <div>
+              <span class="side-tag black">BLACK (EBONY)</span>
+              <h3 id="name-team-b">Grandmaster Automaton</h3>
+            </div>
+            <div class="rank-pill" id="rank-team-b">AI 1350</div>
+          </div>
+          <div id="bot-control-bar" class="bot-bar hidden">
+            <span>🤖 AI Level:</span>
+            <select id="live-bot-difficulty" class="wood-select mini">
+              <option value="easy">Easy</option>
+              <option value="medium">Medium</option>
+              <option value="hard">Hard</option>
+            </select>
+          </div>
+          <div class="captured-tray" id="captured-by-b"></div>
+          <ul class="member-list" id="members-b"></ul>
+        </div>
+
+        <div class="parlor-card">
+          <div class="team-header">
+            <div>
+              <span class="side-tag white">WHITE (BOXWOOD)</span>
+              <h3 id="name-team-w">Team White</h3>
+            </div>
+            <div class="rank-pill" id="rank-team-w">ELO 1200</div>
+          </div>
+          <div class="captured-tray" id="captured-by-w"></div>
+          <ul class="member-list" id="members-w"></ul>
+        </div>
+
+        <div class="parlor-card voice-box">
+          <div class="voice-title">
+            <span>🎙️ Team-Only Voice</span>
+            <span id="voice-peer-count" class="badge">0 connected</span>
+          </div>
+          <p class="voice-hint">Tap <strong>🎙️ Voice</strong> in the top bar to talk live with your teammates.</p>
+          <div id="audio-container"></div>
+        </div>
+      </aside>
+
+      <section class="board-section active-tab" id="panel-board">
+        <div class="role-banner" id="role-banner">Loading seat...</div>
+
+        <div class="wooden-board-frame">
+          <div class="brass-corner tl"></div>
+          <div class="brass-corner tr"></div>
+          <div class="brass-corner bl"></div>
+          <div class="brass-corner br"></div>
+
+          <div class="coords-files top" id="files-top"></div>
+          <div class="board-middle-row">
+            <div class="coords-ranks left" id="ranks-left"></div>
+            <div class="board-felt-inset">
+              <div id="chessboard" class="chessboard"></div>
+              <svg id="arrow-overlay" class="arrow-overlay" viewBox="0 0 800 800"></svg>
+            </div>
+            <div class="coords-ranks right" id="ranks-right"></div>
+          </div>
+          <div class="coords-files bottom" id="files-bottom"></div>
+        </div>
+
+        <div class="board-footer">
+          <span id="move-instruction">Tap a wooden piece to lift it, then tap destination.</span>
+        </div>
+      </section>
+
+      <aside class="panel right-panel" id="panel-suggestions">
+        <div class="parlor-card suggestions-box">
+          <div class="panel-header">
+            <h3>📜 Teammate Suggestions</h3>
+            <span class="badge" id="suggestion-count">0</span>
+          </div>
+          <p class="small-note">
+            Teammates mark ghost arrows. Only the <strong>Captain</strong> plays the official wood piece.
+          </p>
+          <div id="suggestions-list" class="suggestions-list">
+            <div class="empty-state">No move suggestions yet.</div>
+          </div>
+        </div>
+
+        <div class="parlor-card chat-box">
+          <div class="panel-header">
+            <h3>✒️ Private Squad Notes</h3>
+          </div>
+          <div id="chat-messages" class="chat-messages"></div>
+          <form id="chat-form" class="chat-form">
+            <input type="text" id="chat-input" placeholder="Message your team only..." maxlength="200" />
+            <button type="submit" class="btn brass-btn small">Send</button>
+          </form>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <div id="gameover-modal" class="modal hidden">
+    <div class="modal-card wood-plaque">
+      <div class="brass-plate">MATCH CONCLUDED</div>
+      <h2 id="modal-title">Checkmate!</h2>
+      <p id="modal-subtitle">Team White Wins!</p>
+      <div id="modal-rating-box" class="rating-summary"></div>
+      <button id="btn-close-modal" class="btn brass-btn">Inspect Board</button>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

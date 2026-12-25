@@ -1,0 +1,19 @@
+{
+  "name": "team-commander-chess-mobile",
+  "version": "2.0.0",
+  "description": "Android & iOS Native App for Team Commander Chess (Capacitor)",
+  "scripts": {
+    "setup:android": "npx cap add android && node add-android-permissions.js && npx cap sync",
+    "sync": "npx cap sync",
+    "open:android": "npx cap open android",
+    "open:ios": "npx cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.1.2",
+    "@capacitor/cli": "^6.1.2",
+    "@capacitor/core": "^6.1.2",
+    "@capacitor/haptics": "^6.0.1",
+    "@capacitor/ios": "^6.1.2",
+    "@capacitor/status-bar": "^6.0.1"
+  }
+}

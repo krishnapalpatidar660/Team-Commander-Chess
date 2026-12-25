@@ -1,0 +1,15 @@
+{
+  "appId": "com.kp.teamcommanderchess",
+  "appName": "Team Commander Chess",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  },
+  "plugins": {
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#160d08"
+    }
+  }
+}
