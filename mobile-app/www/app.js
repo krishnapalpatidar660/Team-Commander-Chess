@@ -711,6 +711,11 @@ function updateGameState(state) {
     botBar.classList.add('hidden');
   }
 
+  // Auto-detect if En Passant is legally available on our turn!
+  const availableEpMoves = (!isWaiting && !state.isGameOver && state.turn === mySide)
+    ? localChess.moves({ verbose: true }).filter((m) => m.flags && m.flags.includes('e'))
+    : [];
+
   // Role banner
   const roleBanner = document.getElementById('role-banner');
   const captain = isMyCaptain();
@@ -718,6 +723,10 @@ function updateGameState(state) {
   if (isWaiting) {
     roleBanner.innerHTML = `<strong>${sideLabel} ${captain ? 'CAPTAIN 👑' : 'ADVISOR 🎯'}</strong> — Share ID <strong>${escapeHtml(state.roomId)}</strong> with friends or start vs AI.`;
     document.getElementById('move-instruction').textContent = 'Waiting for opponent squad…';
+  } else if (availableEpMoves.length > 0) {
+    const ep = availableEpMoves[0];
+    roleBanner.innerHTML = `<strong>⚡ EN PASSANT AVAILABLE!</strong> — Tap your pawn on <strong>${ep.from.toUpperCase()}</strong> and capture onto <strong>${ep.to.toUpperCase()} (EP)</strong>!`;
+    document.getElementById('move-instruction').textContent = `En Passant: ${ep.from}→${ep.to} (this turn only!).`;
   } else if (captain) {
     roleBanner.innerHTML = `<strong>${sideLabel} CAPTAIN 👑</strong> — Play the official move or accept a teammate's suggestion.`;
     document.getElementById('move-instruction').textContent = 'Tap a piece & square to play OFFICIAL move.';
@@ -841,6 +850,9 @@ function renderBoard() {
   const turnColor = localChess.turn();
   const ranks = mySide === 'b' ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
   const files = mySide === 'b' ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
+  const epReadyFrom = (gameState && gameState.status === 'active' && !gameState.isGameOver && turnColor === mySide)
+    ? new Set(localChess.moves({ verbose: true }).filter((m) => m.flags && m.flags.includes('e')).map((m) => m.from))
+    : new Set();
 
   ranks.forEach((r) => files.forEach((c) => {
     const sqName = String.fromCharCode(97 + c) + (8 - r);
@@ -849,6 +861,7 @@ function renderBoard() {
     sqDiv.dataset.square = sqName;
     const piece = board[r][c];
     if (piece) sqDiv.classList.add('has-piece');
+    if (epReadyFrom.has(sqName) && !selectedSquare) sqDiv.classList.add('ep-ready');
     if (selectedSquare === sqName) sqDiv.classList.add('selected');
     if (legalTargets.includes(sqName)) sqDiv.classList.add('legal');
     if (epTargets.has(sqName)) sqDiv.classList.add('en-passant');
