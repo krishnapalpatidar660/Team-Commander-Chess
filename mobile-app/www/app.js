@@ -315,6 +315,8 @@ let myName = '';
 let gameState = null;
 let selectedSquare = null;
 let legalTargets = [];
+let epTargets = new Set();
+let epVictimSquares = new Set();
 let localChess = new Chess();
 let speakingMembers = new Set();
 
@@ -396,6 +398,8 @@ function enterArena(state) {
   document.getElementById('voice-warning').classList.add('hidden');
   selectedSquare = null;
   legalTargets = [];
+  epTargets = new Set();
+  epVictimSquares = new Set();
   renderCoordinates();
   updateGameState(state);
 }
@@ -410,6 +414,8 @@ function leaveArenaToLobby() {
   gameState = null;
   selectedSquare = null;
   legalTargets = [];
+  epTargets = new Set();
+  epVictimSquares = new Set();
   speakingMembers.clear();
   document.getElementById('gameover-modal').classList.add('hidden');
   gameScreen.classList.remove('active');
@@ -504,9 +510,14 @@ function bindSocketEvents() {
   socket.on('move_executed', ({ move, state, ratingSummary }) => {
     selectedSquare = null;
     legalTargets = [];
+    epTargets = new Set();
+    epVictimSquares = new Set();
     playWoodSound(move && move.captured ? 'capture' : 'move');
     triggerHaptic(move && move.captured ? 'HEAVY' : 'MEDIUM');
     animateAndUpdate(move, state);
+    if (move && move.flags && move.flags.includes('e')) {
+      showToast('En Passant! Pawn captured in passing.', 3200);
+    }
     if (state.isGameOver) showGameOverModal(state, ratingSummary);
   });
 
@@ -596,7 +607,36 @@ function animateAndUpdate(move, nextState) {
     if (move.flags.includes('q')) movesToAnimate.push({ from: `a${rankNum}`, to: `d${rankNum}`, color: move.color, piece: 'R' });
   }
 
+  // Capture fade-out animation for En Passant victim pawn on the adjacent square
+  let epVictimGhost = null;
+  if (move.flags && move.flags.includes('e')) {
+    const victimSq = `${move.to[0]}${move.from[1]}`;
+    const victimPos = squareToGridIndex(victimSq);
+    const victimColor = move.color === 'w' ? 'b' : 'w';
+    epVictimGhost = {
+      color: victimColor,
+      left: victimPos.col * sqSize,
+      top: victimPos.row * sqSize
+    };
+  }
+
   updateGameState(nextState);
+
+  if (epVictimGhost) {
+    const vEl = document.createElement('div');
+    vEl.className = 'anim-piece anim-victim-fade';
+    vEl.style.width = `${sqSize}px`;
+    vEl.style.height = `${sqSize}px`;
+    vEl.style.left = `${epVictimGhost.left}px`;
+    vEl.style.top = `${epVictimGhost.top}px`;
+    vEl.innerHTML = getStauntonPieceSVG(epVictimGhost.color, 'P');
+    animLayer.appendChild(vEl);
+    requestAnimationFrame(() => {
+      vEl.style.opacity = '0';
+      vEl.style.transform = 'scale(0.55) translateY(-10px)';
+    });
+    setTimeout(() => vEl.remove(), 270);
+  }
 
   // Temporarily hide destination pieces during slide
   movesToAnimate.forEach((m) => {
@@ -811,6 +851,8 @@ function renderBoard() {
     if (piece) sqDiv.classList.add('has-piece');
     if (selectedSquare === sqName) sqDiv.classList.add('selected');
     if (legalTargets.includes(sqName)) sqDiv.classList.add('legal');
+    if (epTargets.has(sqName)) sqDiv.classList.add('en-passant');
+    if (epVictimSquares.has(sqName)) sqDiv.classList.add('ep-victim');
     if (lastMove && (lastMove.from === sqName || lastMove.to === sqName)) sqDiv.classList.add('last-move');
     if (kingInCheck && piece && piece.type === 'k' && piece.color === turnColor) sqDiv.classList.add('in-check');
     if (piece) sqDiv.innerHTML = getStauntonPieceSVG(piece.color, piece.type.toUpperCase());
@@ -833,7 +875,9 @@ function renderPgnStrip() {
     const bMove = history[i + 1];
     const wLatest = i === history.length - 1 ? ' latest' : '';
     const bLatest = i + 1 === history.length - 1 ? ' latest' : '';
-    html += `<span class="pgn-pair"><span class="pgn-num">${moveNum}.</span><span class="pgn-san${wLatest}">${escapeHtml(wMove.san)}</span>${bMove ? `<span class="pgn-san${bLatest}">${escapeHtml(bMove.san)}</span>` : ''}</span>`;
+    const wEp = wMove.flags && wMove.flags.includes('e') ? '<span class="ep-tag">e.p.</span>' : '';
+    const bEp = bMove && bMove.flags && bMove.flags.includes('e') ? '<span class="ep-tag">e.p.</span>' : '';
+    html += `<span class="pgn-pair"><span class="pgn-num">${moveNum}.</span><span class="pgn-san${wLatest}">${escapeHtml(wMove.san)}${wEp}</span>${bMove ? `<span class="pgn-san${bLatest}">${escapeHtml(bMove.san)}${bEp}</span>` : ''}</span>`;
   }
   container.innerHTML = html;
   container.scrollLeft = container.scrollWidth;
@@ -861,17 +905,29 @@ function onSquareClick(sqName) {
     }
     selectedSquare = null;
     legalTargets = [];
+    epTargets = new Set();
+    epVictimSquares = new Set();
     renderBoard();
     return;
   }
   if (piece && piece.color === mySide) {
     selectedSquare = sqName;
-    legalTargets = localChess.moves({ square: sqName, verbose: true }).map((m) => m.to);
+    const moves = localChess.moves({ square: sqName, verbose: true });
+    legalTargets = moves.map((m) => m.to);
+    epTargets = new Set(moves.filter((m) => m.flags && m.flags.includes('e')).map((m) => m.to));
+    epVictimSquares = new Set(
+      moves.filter((m) => m.flags && m.flags.includes('e')).map((m) => `${m.to[0]}${m.from[1]}`)
+    );
     playWoodSound('select');
     triggerHaptic('LIGHT');
+    if (epTargets.size > 0) {
+      showToast('En Passant available! Capture diagonally onto EP.');
+    }
   } else {
     selectedSquare = null;
     legalTargets = [];
+    epTargets = new Set();
+    epVictimSquares = new Set();
   }
   renderBoard();
 }
@@ -1375,4 +1431,14 @@ function updatePeerCount() {
 }
 
 // Start connection!
+document.getElementById('btn-open-rules-lobby').addEventListener('click', () => {
+  document.getElementById('rules-modal').classList.remove('hidden');
+});
+document.getElementById('btn-open-rules-game').addEventListener('click', () => {
+  document.getElementById('rules-modal').classList.remove('hidden');
+});
+document.getElementById('btn-close-rules').addEventListener('click', () => {
+  document.getElementById('rules-modal').classList.add('hidden');
+});
+
 connectToGameServer(currentServerUrl);

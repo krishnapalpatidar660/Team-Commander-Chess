@@ -62,6 +62,7 @@
       <div class="app-top-badge">
         <span class="brass-plate">TABLETOP EDITION • LIVE VOICE &amp; RANKED</span>
         <div class="top-badge-right">
+          <button id="btn-open-rules-lobby" class="btn small leather-btn" title="Chess Rules">📖 Rules</button>
           <button id="btn-open-leaderboard-lobby" class="btn small leather-btn">🏆 Leaderboard</button>
           <button id="btn-toggle-server-bar" class="btn small leather-btn" title="Configure Server URL">🌐 Server</button>
           <span id="conn-dot" class="conn-status offline">● Connecting...</span>
@@ -190,6 +191,7 @@
       </div>
 
       <div class="topbar-right">
+        <button id="btn-open-rules-game" class="btn small leather-btn" title="Special Chess Rules">📖 <span class="hide-xs">Rules</span></button>
         <button id="btn-open-leaderboard-game" class="btn small leather-btn" title="Rankings">🏆 <span class="hide-xs">Ranks</span></button>
         <button id="btn-sound-toggle" class="btn small leather-btn" title="Toggle wood sounds">🔊</button>
         <button id="btn-mic-topbar" class="btn small voice-btn off" title="Join Team Voice">🎙️ <span class="hide-xs">Voice</span></button>
@@ -399,6 +401,46 @@
 
       <div id="lb-content" class="lb-content">
         <div class="empty-state">Loading rankings...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== SPECIAL RULES MODAL ==================== -->
+  <div id="rules-modal" class="modal hidden">
+    <div class="modal-card rules-card wood-plaque">
+      <div class="modal-header-row">
+        <div>
+          <div class="brass-plate">OFFICIAL RULES</div>
+          <h2>Special Chess Moves</h2>
+        </div>
+        <div class="modal-header-btns">
+          <button id="btn-close-rules" class="btn small leather-btn">✕</button>
+        </div>
+      </div>
+
+      <div class="rules-list">
+        <div class="rule-item rule-highlight">
+          <div class="rule-item-head">
+            <strong>En Passant (In Passing)</strong>
+            <span class="vote-pill">Active</span>
+          </div>
+          <p>When an opponent's pawn advances <strong>two squares</strong> from its starting rank and lands directly beside your pawn on the same rank, your pawn may capture it diagonally onto the <strong>empty square it passed over</strong>.</p>
+          <small>Only allowed on the <strong>very next turn</strong> — if you skip it, the opportunity is lost. The board highlights the target square with an <strong>EP</strong> capture ring and marks the captured pawn beside it.</small>
+        </div>
+        <div class="rule-item">
+          <div class="rule-item-head">
+            <strong>Castling</strong>
+            <span class="vote-pill">Active</span>
+          </div>
+          <p>Move your King two squares toward an unmoved Rook (kingside or queenside) when squares between are empty and not under attack. Both pieces slide smoothly into place.</p>
+        </div>
+        <div class="rule-item">
+          <div class="rule-item-head">
+            <strong>Pawn Promotion</strong>
+            <span class="vote-pill">Active</span>
+          </div>
+          <p>When a pawn reaches the far back rank, it promotes automatically to a Queen.</p>
+        </div>
       </div>
     </div>
   </div>
