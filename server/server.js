@@ -784,12 +784,13 @@ io.on('connection', (socket) => {
     if (!newTeam.captainId) newTeam.captainId = socket.id;
     socket.data.side = targetSide;
 
-    // Notify new team if player already has mic joined
+    // Notify existing voice-connected teammates strictly on the new team (newcomer initiates offers to avoid glare)
+    const newVoicePeers = newTeam.members
+      .filter((m) => m.id !== socket.id && m.inVoice)
+      .map((m) => ({ id: m.id, name: m.name }));
     if (movingMember.inVoice) {
-      newTeam.members.forEach((m) => {
-        if (m.id !== socket.id && m.inVoice) {
-          io.to(m.id).emit('voice_peer_joined', { peerId: socket.id, peerName: playerName });
-        }
+      newVoicePeers.forEach((peer) => {
+        io.to(peer.id).emit('voice_peer_joined', { peerId: socket.id, peerName: playerName });
       });
     }
 
@@ -802,7 +803,7 @@ io.on('connection', (socket) => {
     }
 
     emitStateToRoom(room, 'room_updated');
-    callback?.({ ok: true, side: targetSide });
+    callback?.({ ok: true, side: targetSide, peers: movingMember.inVoice ? newVoicePeers : [] });
   });
 
   socket.on('start_vs_ai', ({ difficulty }, callback) => {
@@ -1025,8 +1026,9 @@ io.on('connection', (socket) => {
 
   socket.on('webrtc_signal', ({ targetId, signal }) => {
     const { roomId, side, playerName } = socket.data || {};
+    if (!roomId || !side || !targetId || !signal) return;
     const room = rooms.get(roomId);
-    if (!room) return;
+    if (!room || !room.teams[side]) return;
     const isSameTeam = room.teams[side].members.some((m) => m.id === targetId);
     if (!isSameTeam) return;
 

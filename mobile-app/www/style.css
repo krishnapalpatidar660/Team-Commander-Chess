@@ -420,6 +420,22 @@ input[type="text"]:focus, .wood-select:focus {
   font-size: 11px;
   line-height: 1.4;
 }
+.voice-peer-list { display: flex; flex-direction: column; gap: 4px; margin-top: 7px; }
+.voice-peer-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: #120a06;
+  border: 1px solid #3c2516;
+  color: var(--text);
+}
+.voice-state-dot { font-weight: 700; font-size: 10.5px; }
+.voice-state-dot.connected { color: #4ade80; }
+.voice-state-dot.connecting { color: #fbbf24; }
+.voice-state-dot.failed { color: #f87171; }
 .badge { background: #2b1b11; color: var(--brass); border: 1px solid #6b482f; padding: 2px 8px; border-radius: 10px; font-size: 10.5px; font-weight: 700; }
 
 /* ===================== CENTER BOARD ===================== */

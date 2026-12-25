@@ -330,7 +330,17 @@ let micMonitorTimer = null;
 let lastLocalSpeaking = false;
 let silenceSince = 0;
 const peers = {};
-const rtcConfig = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+const peerStates = {};
+const peerNames = {};
+const pendingCandidates = {};
+const makingOffer = {};
+const rtcConfig = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' }
+  ]
+};
 
 function requireConnection() {
   if (!socket || !socket.connected) {
@@ -468,11 +478,17 @@ document.getElementById('btn-wait-share').addEventListener('click', shareInviteL
 document.getElementById('btn-wait-switch').addEventListener('click', () => {
   if (!mySide) return;
   const targetSide = mySide === 'w' ? 'b' : 'w';
-  socket.emit('switch_side', { targetSide }, (res) => {
+  socket.emit('switch_side', { targetSide }, async (res) => {
     if (res && res.error) return showToast(res.error);
     mySide = targetSide;
     closeAllPeerConnections();
     renderCoordinates();
+    if (isMicJoined && res && Array.isArray(res.peers)) {
+      for (const peer of res.peers) {
+        peerNames[peer.id] = peer.name;
+        await createPeerConnection(peer.id, true);
+      }
+    }
     showToast(`Switched to ${mySide === 'w' ? 'White' : 'Black'} Squad!`);
   });
 });
@@ -530,8 +546,12 @@ function bindSocketEvents() {
     box.scrollTop = box.scrollHeight;
   });
 
-  socket.on('voice_peer_joined', async ({ peerId }) => {
-    if (isMicJoined) await createPeerConnection(peerId, true);
+  // Single-initiator rule: newcomer calls createPeerConnection(peer, true) from voice_join callback.
+  // Existing teammates only prepare a passive peer slot here to avoid SDP glare!
+  socket.on('voice_peer_joined', async ({ peerId, peerName }) => {
+    if (!isMicJoined || peerId === socket.id) return;
+    if (peerName) peerNames[peerId] = peerName;
+    await createPeerConnection(peerId, false);
   });
 
   socket.on('voice_speaking_update', ({ memberId, speaking }) => {
@@ -541,27 +561,48 @@ function bindSocketEvents() {
     if (row) row.classList.toggle('speaking', speaking);
   });
 
-  socket.on('webrtc_signal', async ({ senderId, signal }) => {
-    if (!isMicJoined) return;
+  socket.on('webrtc_signal', async ({ senderId, senderName, signal }) => {
+    if (!isMicJoined || !senderId || !signal) return;
+    if (senderName) peerNames[senderId] = senderName;
     const pc = await createPeerConnection(senderId, false);
-    if (signal.sdp) {
-      await pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
-      if (signal.sdp.type === 'offer') {
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        socket.emit('webrtc_signal', { targetId: senderId, signal: { sdp: pc.localDescription } });
+    const polite = socket.id < senderId;
+
+    try {
+      if (signal.sdp) {
+        const desc = new RTCSessionDescription(signal.sdp);
+        const offerCollision = desc.type === 'offer' && (makingOffer[senderId] || pc.signalingState !== 'stable');
+        if (offerCollision && !polite) {
+          // Impolite peer keeps its own pending offer
+          return;
+        }
+        if (offerCollision && polite) {
+          await pc.setLocalDescription({ type: 'rollback' });
+        }
+        await pc.setRemoteDescription(desc);
+        await flushPendingCandidates(senderId, pc);
+
+        if (desc.type === 'offer') {
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          socket.emit('webrtc_signal', { targetId: senderId, signal: { sdp: pc.localDescription } });
+        }
+      } else if (signal.candidate) {
+        const candidate = new RTCIceCandidate(signal.candidate);
+        if (pc.remoteDescription && pc.remoteDescription.type) {
+          try { await pc.addIceCandidate(candidate); } catch (e) {}
+        } else {
+          if (!pendingCandidates[senderId]) pendingCandidates[senderId] = [];
+          pendingCandidates[senderId].push(candidate);
+        }
       }
-    } else if (signal.candidate) {
-      try { await pc.addIceCandidate(new RTCIceCandidate(signal.candidate)); } catch (e) {}
+    } catch (err) {
+      console.warn('WebRTC signal error:', err);
     }
   });
 
   socket.on('voice_peer_left', ({ peerId }) => {
     speakingMembers.delete(peerId);
-    if (peers[peerId]) { peers[peerId].close(); delete peers[peerId]; }
-    const audioEl = document.getElementById(`audio-${peerId}`);
-    if (audioEl) audioEl.remove();
-    updatePeerCount();
+    cleanupPeer(peerId);
     const row = document.querySelector(`.member-item[data-member-id="${peerId}"]`);
     if (row) row.classList.remove('speaking');
   });
@@ -1262,6 +1303,7 @@ function startMicSpeakingMonitor(stream) {
   stopMicSpeakingMonitor();
   try {
     micAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (micAudioCtx.state === 'suspended') micAudioCtx.resume().catch(() => {});
     const source = micAudioCtx.createMediaStreamSource(stream);
     micAnalyser = micAudioCtx.createAnalyser();
     micAnalyser.fftSize = 256;
@@ -1342,6 +1384,7 @@ async function joinVoice() {
     socket.emit('voice_join', async (res) => {
       if (res && res.peers) {
         for (const peer of res.peers) {
+          peerNames[peer.id] = peer.name;
           await createPeerConnection(peer.id, true);
         }
       }
@@ -1366,14 +1409,42 @@ function toggleMute() {
   updateVoiceUI();
 }
 
-function closeAllPeerConnections() {
-  Object.keys(peers).forEach((id) => {
-    try { peers[id].close(); } catch (e) {}
-    delete peers[id];
-  });
-  document.getElementById('audio-container').innerHTML = '';
+function cleanupPeer(peerId) {
+  if (peers[peerId]) {
+    try { peers[peerId].close(); } catch (e) {}
+    delete peers[peerId];
+  }
+  delete peerStates[peerId];
+  delete peerNames[peerId];
+  delete pendingCandidates[peerId];
+  delete makingOffer[peerId];
+  const audioEl = document.getElementById(`audio-${peerId}`);
+  if (audioEl) audioEl.remove();
   updatePeerCount();
 }
+
+function closeAllPeerConnections() {
+  Object.keys(peers).forEach((id) => cleanupPeer(id));
+  document.getElementById('audio-container').innerHTML = '';
+  document.getElementById('btn-enable-audio').classList.add('hidden');
+  updatePeerCount();
+}
+
+async function flushPendingCandidates(peerId, pc) {
+  const queue = pendingCandidates[peerId];
+  if (!queue || queue.length === 0) return;
+  pendingCandidates[peerId] = [];
+  for (const cand of queue) {
+    try { await pc.addIceCandidate(cand); } catch (e) {}
+  }
+}
+
+document.getElementById('btn-enable-audio').addEventListener('click', () => {
+  const audios = document.querySelectorAll('#audio-container audio');
+  audios.forEach((a) => a.play().catch(() => {}));
+  document.getElementById('btn-enable-audio').classList.add('hidden');
+  showToast('Teammate audio enabled!');
+});
 
 function leaveVoice() {
   if (!isMicJoined && !localStream) return;
@@ -1405,10 +1476,19 @@ async function createPeerConnection(peerId, isInitiator) {
   if (peers[peerId]) return peers[peerId];
   const pc = new RTCPeerConnection(rtcConfig);
   peers[peerId] = pc;
-  if (localStream) localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
+  peerStates[peerId] = 'connecting';
+  if (!pendingCandidates[peerId]) pendingCandidates[peerId] = [];
+
+  if (localStream) {
+    localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
+  }
+
   pc.onicecandidate = (event) => {
-    if (event.candidate) socket.emit('webrtc_signal', { targetId: peerId, signal: { candidate: event.candidate } });
+    if (event.candidate) {
+      socket.emit('webrtc_signal', { targetId: peerId, signal: { candidate: event.candidate } });
+    }
   };
+
   pc.ontrack = (event) => {
     let audioEl = document.getElementById(`audio-${peerId}`);
     if (!audioEl) {
@@ -1416,31 +1496,74 @@ async function createPeerConnection(peerId, isInitiator) {
       audioEl.id = `audio-${peerId}`;
       audioEl.autoplay = true;
       audioEl.playsInline = true;
+      audioEl.muted = false;
+      audioEl.volume = 1.0;
       document.getElementById('audio-container').appendChild(audioEl);
     }
-    audioEl.srcObject = event.streams[0];
+    const stream = (event.streams && event.streams[0]) ? event.streams[0] : new MediaStream([event.track]);
+    audioEl.srcObject = stream;
+    audioEl.play().catch(() => {
+      document.getElementById('btn-enable-audio').classList.remove('hidden');
+      showVoiceWarning('Browser paused teammate audio. Tap "Enable Teammate Audio" below to hear your squad.');
+    });
     updatePeerCount();
   };
-  pc.onconnectionstatechange = () => {
-    if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-      delete peers[peerId];
-      const audioEl = document.getElementById(`audio-${peerId}`);
-      if (audioEl) audioEl.remove();
-      updatePeerCount();
+
+  const handleState = () => {
+    const state = pc.connectionState || pc.iceConnectionState;
+    if (state === 'connected' || state === 'completed') {
+      peerStates[peerId] = 'connected';
+      voiceWarning.classList.add('hidden');
+    } else if (state === 'failed') {
+      peerStates[peerId] = 'failed';
+      showVoiceWarning('Voice connection failed with a teammate (firewall/NAT). Try same Wi-Fi or HTTPS, or rejoin voice.');
+    } else if (state === 'closed') {
+      cleanupPeer(peerId);
+      return;
+    } else {
+      peerStates[peerId] = 'connecting';
     }
+    updatePeerCount();
   };
+  pc.onconnectionstatechange = handleState;
+  pc.oniceconnectionstatechange = handleState;
+
   if (isInitiator) {
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    socket.emit('webrtc_signal', { targetId: peerId, signal: { sdp: pc.localDescription } });
+    try {
+      makingOffer[peerId] = true;
+      const offer = await pc.createOffer({ offerToReceiveAudio: true });
+      await pc.setLocalDescription(offer);
+      socket.emit('webrtc_signal', { targetId: peerId, signal: { sdp: pc.localDescription } });
+    } catch (err) {
+      console.warn('Create offer failed:', err);
+    } finally {
+      makingOffer[peerId] = false;
+    }
   }
+
   updatePeerCount();
   return pc;
 }
 
 function updatePeerCount() {
-  const count = Object.keys(peers).length + (isMicJoined ? 1 : 0);
+  const peerIds = Object.keys(peers);
+  const count = peerIds.length + (isMicJoined ? 1 : 0);
   document.getElementById('voice-peer-count').textContent = `${count} in voice`;
+
+  const listEl = document.getElementById('voice-peer-list');
+  if (!listEl) return;
+  if (peerIds.length === 0) {
+    listEl.innerHTML = isMicJoined
+      ? '<div class="voice-peer-row"><span>Your mic is active — waiting for teammates to join voice…</span></div>'
+      : '';
+    return;
+  }
+  listEl.innerHTML = peerIds.map((id) => {
+    const st = peerStates[id] || 'connecting';
+    const label = st === 'connected' ? '● Connected' : st === 'failed' ? '● Failed' : '● Connecting…';
+    const name = peerNames[id] || 'Teammate';
+    return `<div class="voice-peer-row"><span>${escapeHtml(name)}</span><span class="voice-state-dot ${st}">${label}</span></div>`;
+  }).join('');
 }
 
 // Start connection!
