@@ -1,21 +1,26 @@
 // ============================================================
 // Server Connection & Capacitor Detection
 // ============================================================
+const DEFAULT_SERVER_URL = 'https://team-commander-chess.vercel.app';
+
 const isNativeCapacitor =
   window.location.protocol === 'capacitor:' ||
   Boolean(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform()) ||
   (window.location.hostname === 'localhost' && window.location.port === '');
 
-const savedServerUrl =
-  localStorage.getItem('tcc_server_url') ||
-  (isNativeCapacitor ? 'http://10.0.2.2:3000' : window.location.origin);
+const rawSavedUrl = (localStorage.getItem('tcc_server_url') || '').trim().replace(/\/$/, '');
+// Migrate old emulator default automatically when running as a native app
+const savedServerUrl = (isNativeCapacitor && (!rawSavedUrl || rawSavedUrl === 'http://10.0.2.2:3000'))
+  ? DEFAULT_SERVER_URL
+  : (rawSavedUrl || (isNativeCapacitor ? DEFAULT_SERVER_URL : window.location.origin));
 
 let currentServerUrl = savedServerUrl.trim().replace(/\/$/, '');
 
 const serverBar = document.getElementById('server-bar');
 const serverUrlInput = document.getElementById('server-url');
 serverUrlInput.value = currentServerUrl;
-if (isNativeCapacitor) serverBar.classList.remove('hidden');
+// Server URL bar stays collapsed by default since the live server is permanent;
+// users can still tap the 🌐 Server button to inspect or change it anytime.
 
 let socket = null;
 
@@ -77,7 +82,12 @@ function connectToGameServer(url) {
   connDot.className = 'conn-status offline';
   connDot.textContent = '● Connecting...';
 
-  socket = io(currentServerUrl, { transports: ['websocket', 'polling'], reconnectionAttempts: 12 });
+  socket = io(currentServerUrl, {
+    transports: ['polling', 'websocket'],
+    reconnectionAttempts: 15,
+    timeout: 15000,
+    withCredentials: false
+  });
   socket.on('connect', () => {
     connDot.className = 'conn-status online';
     connDot.textContent = '● Connected';
@@ -86,7 +96,6 @@ function connectToGameServer(url) {
   socket.on('connect_error', () => {
     connDot.className = 'conn-status offline';
     connDot.textContent = '● Unreachable';
-    serverBar.classList.remove('hidden');
   });
   socket.on('disconnect', () => {
     connDot.className = 'conn-status offline';

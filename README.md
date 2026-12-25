@@ -9,11 +9,13 @@ Install the latest Android debug build directly from GitHub Releases:
 - **Latest Release:** [Download from Releases](https://github.com/krishnapalpatidar660/Team-Commander-Chess/releases/latest)
 - **Direct APK (`v2.0.0`):** [app-debug.apk](https://github.com/krishnapalpatidar660/Team-Commander-Chess/releases/download/v2.0.0/app-debug.apk)
 
-### Connecting the Android App to the Server
-Tap **Server** on the lobby screen (auto-shown inside the Android app) and enter:
-- **Android Emulator:** `http://10.0.2.2:3000` (default)
-- **Physical phone on the same Wi-Fi:** `http://<your-PC-IPv4>:3000` (find via `ipconfig` on Windows; ensure `npm start` is running in `server/` and port `3000` is allowed through Firewall)
-- **Internet / Live Team Voice:** Deploy `server/` to an HTTPS host (e.g., Render / Railway) and enter `https://<your-deployed-server-url>`
+### Live Server (Pre-Configured)
+The Android app connects automatically to the permanent live server:
+- **Production URL:** `https://team-commander-chess.vercel.app`
+
+You do not need to enter a URL every time. If you ever want to test against another server, tap **Server** in the lobby:
+- **Android Emulator (local):** `http://10.0.2.2:3000`
+- **Local Wi-Fi LAN:** `http://<your-PC-IPv4>:3000`
 
 ## Features
 - **Two Clear Game Modes:**
